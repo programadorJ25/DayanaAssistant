@@ -62,9 +62,29 @@ class ExpenseService
         'folio' => 'folio',
         'pago' => 'payment', 'metodo' => 'payment', 'método' => 'payment',
         'tarjeta' => 'last4',
+        'reembolso' => 'reimbursable', 'reembolsable' => 'reimbursable',
         'viaje' => 'trip',
         'area' => 'area', 'área' => 'area',
         'proyecto' => 'project',
+    ];
+
+    /** Cómo se pagó (lo que el usuario puede indicar; la IA solo sugiere "tarjeta"). */
+    public const PAYMENT_LABELS = [
+        'efectivo' => 'efectivo',
+        'tarjeta_empresa' => 'tarjeta empresarial',
+        'tarjeta_personal' => 'tarjeta personal',
+        'tarjeta' => 'tarjeta (empresarial o personal: por definir)',
+        'transferencia' => 'transferencia',
+        'otro' => 'otro',
+    ];
+
+    protected const PAYMENT_ALIASES = [
+        'efectivo' => 'efectivo',
+        'empresa' => 'tarjeta_empresa', 'empresarial' => 'tarjeta_empresa',
+        'tarjeta_empresa' => 'tarjeta_empresa',
+        'personal' => 'tarjeta_personal', 'tarjeta_personal' => 'tarjeta_personal',
+        'transferencia' => 'transferencia',
+        'otro' => 'otro',
     ];
 
     public function __construct(
@@ -748,15 +768,30 @@ class ExpenseService
                     break;
 
                 case 'payment':
-                    $m = mb_strtolower($value);
+                    $m = self::PAYMENT_ALIASES[mb_strtolower($value)] ?? null;
 
-                    if (!in_array($m, ReceiptExtractionService::PAYMENT_METHODS, true)) {
+                    if ($m === null) {
                         throw new InvalidArgumentException(
-                            'Método de pago no válido. Usa: ' . implode(', ', ReceiptExtractionService::PAYMENT_METHODS) . '.'
+                            'Forma de pago no válida. Usa: empresa (tarjeta empresarial), '
+                            . 'personal (tarjeta personal), efectivo, transferencia u otro.'
                         );
                     }
 
                     $updates['payment_method'] = $m;
+                    break;
+
+                case 'reimbursable':
+                    $v = mb_strtolower($value);
+
+                    if (in_array($v, ['si', 'sí', 'yes', 'true', '1'], true)) {
+                        $updates['reimbursable'] = true;
+                    } elseif (in_array($v, ['no', 'false', '0'], true)) {
+                        $updates['reimbursable'] = false;
+                    } elseif (in_array($v, ['pendiente', 'ninguno', 'indefinido'], true)) {
+                        $updates['reimbursable'] = null;
+                    } else {
+                        throw new InvalidArgumentException('Reembolso: indica si, no o pendiente.');
+                    }
                     break;
 
                 case 'last4':
@@ -869,9 +904,11 @@ class ExpenseService
             . "/corregir {$id} total 350.50\n"
             . "/corregir {$id} moneda USD fecha 2026-03-14\n"
             . "/corregir {$id} comercio Pemex concepto Gasolina categoria combustible\n"
-            . "/corregir {$id} viaje Houston area termsa\n\n"
+            . "/corregir {$id} viaje Houston area termsa\n"
+            . "/corregir {$id} pago empresa reembolso no\n\n"
             . 'Campos: total, subtotal, impuesto, moneda, fecha, hora, comercio, '
-            . 'concepto, categoria, folio, pago, tarjeta (últimos 4), viaje, area, proyecto.';
+            . 'concepto, categoria, folio, pago (empresa, personal, efectivo, transferencia, otro), '
+            . 'reembolso (si, no, pendiente), tarjeta (últimos 4), viaje, area, proyecto.';
     }
 
     // ------------------------------------------------------------
@@ -962,6 +999,9 @@ class ExpenseService
             $query->where('status', Expense::CONFIRMED)
                 ->where('proof_status', Expense::PROOF_PENDING);
             $title = 'PENDIENTES DE COMPROBAR';
+        } elseif ($lower === 'reembolso' || $lower === 'reembolsos') {
+            $query->where('status', Expense::CONFIRMED)->where('reimbursable', true);
+            $title = 'POR REEMBOLSAR';
         } elseif (str_starts_with($lower, 'viaje')) {
             $trip = trim(mb_substr($arg, 5));
 
@@ -999,6 +1039,7 @@ class ExpenseService
         }
 
         $totals = [];
+        $assumed = [];
 
         foreach ($rows as $e) {
             if ($e->total_amount === null) {
@@ -1007,16 +1048,26 @@ class ExpenseService
 
             $cur = $e->currency ?: '—';
             $totals[$cur] = ($totals[$cur] ?? 0) + $this->extractor->cents((string) $e->total_amount);
+
+            if ($e->currency_source === 'assumed') {
+                $assumed[$cur] = ($assumed[$cur] ?? 0) + 1;
+            }
         }
 
         if ($totals) {
             $text .= "\n\nTotal:";
 
             foreach ($totals as $cur => $cents) {
-                $text .= "\n• " . $this->money($this->fromCents($cents)) . " {$cur}";
+                $text .= "\n• " . $this->money($this->fromCents($cents)) . " {$cur}"
+                    . (isset($assumed[$cur]) ? " (incluye {$assumed[$cur]} con moneda supuesta*)" : '');
             }
 
             $text .= "\n(Las monedas no se mezclan.)";
+
+            if ($assumed) {
+                $text .= "\n* Moneda supuesta: no aparece en el comprobante ni la confirmaste. "
+                    . 'Corrígela con /corregir N moneda MXN.';
+            }
         }
 
         return $text;
@@ -1079,12 +1130,16 @@ class ExpenseService
 
         $amount = $e->total_amount !== null
             ? $this->money((string) $e->total_amount) . ' ' . ($e->currency ?? '')
+                . ($e->currency_source === 'assumed' ? '*' : '')
             : 'importe sin capturar';
 
         $what = $e->merchant ?: ($e->concept ?: 'sin descripción');
 
+        $ticket = $e->source === Expense::SOURCE_MANUAL || !$e->drive_file_id ? ' · sin ticket' : ' · 📎';
+        $refund = $e->reimbursable === true ? ' · reembolso' : '';
+
         return trim("{$icon} #{$e->id} · " . ($e->expense_date?->toDateString() ?? 'sin fecha')
-            . " · {$what} · {$amount}");
+            . " · {$what} · {$amount}{$ticket}{$refund}");
     }
 
     // ------------------------------------------------------------
@@ -1098,9 +1153,11 @@ class ExpenseService
             Expense::PENDING_PROCESSING => 'Pendiente de procesamiento',
             Expense::PENDING_CONFIRMATION => 'Pendiente de confirmación',
             Expense::DISCARDED => 'Descartado',
+            // Datos confirmados; el comprobante y la comprobación
+            // administrativa son estados aparte (ver render()).
             Expense::CONFIRMED => $e->proof_status === Expense::PROOF_VERIFIED
-                ? 'Comprobado'
-                : 'Gasto confirmado · pendiente de comprobar',
+                ? 'Gasto confirmado · Comprobado'
+                : 'Gasto confirmado',
             default => $e->status,
         };
     }
@@ -1157,15 +1214,28 @@ class ExpenseService
             . ($e->category ? " ({$e->category})" : '');
 
         if ($e->payment_method) {
-            $lines[] = 'Pago: ' . $e->payment_method
+            $lines[] = 'Pago: ' . (self::PAYMENT_LABELS[$e->payment_method] ?? $e->payment_method)
                 . ($e->payment_last4 ? " ****{$e->payment_last4}" : '');
         }
+
+        $lines[] = 'Reembolso: ' . match ($e->reimbursable) {
+            true => 'sí, requiere reembolso',
+            false => 'no',
+            default => 'por definir',
+        };
 
         $lines[] = 'Área: ' . ($e->workspace?->name ?? '—')
             . ' · Viaje: ' . ($e->trip_name ?: config('assistant.expenses.no_trip_folder', 'Sin viaje'))
             . ($e->project ? ' · Proyecto: ' . $e->project->name : '');
 
+        // Tres estados independientes.
+        $lines[] = 'Datos: ' . ($e->status === Expense::CONFIRMED ? 'confirmados' : 'por confirmar');
         $lines[] = 'Comprobante: ' . $this->evidenceLabel($e);
+
+        if ($e->status === Expense::CONFIRMED) {
+            $lines[] = 'Comprobación administrativa: '
+                . ($e->proof_status === Expense::PROOF_VERIFIED ? 'comprobada' : 'pendiente de comprobar');
+        }
 
         foreach ($this->warnings($e) as $w) {
             $lines[] = "⚠️ {$w}";
@@ -1183,7 +1253,13 @@ class ExpenseService
         $file = $e->driveFile;
 
         if (!$file) {
-            return 'recibido, aún sin guardar en Drive';
+            // Nunca se presenta como guardado si el archivo no está a salvo.
+            return 'NO guardado todavía' . match ($e->ocr_error) {
+                'download_failed' => ' (falló la descarga desde Telegram)',
+                'drive_not_connected' => ' (Google Drive no está conectado)',
+                'drive_failed' => ' (falló Drive)',
+                default => '',
+            } . ". Reintenta con /gasto reintentar {$e->id}";
         }
 
         return $file->status === DriveFile::UPLOADED
@@ -1217,6 +1293,10 @@ class ExpenseService
             if ($date->lt($today->subDays((int) config('assistant.expenses.past_days_warn', 400)))) {
                 $out[] = 'La fecha es muy antigua; verifícala.';
             }
+        }
+
+        if ($e->payment_method === 'tarjeta') {
+            $out[] = "Indica si fue tarjeta empresarial o personal: /corregir {$e->id} pago empresa";
         }
 
         // Parecido (no bloquea: pueden existir gastos legítimos iguales).

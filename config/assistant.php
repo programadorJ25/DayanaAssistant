@@ -251,6 +251,9 @@ return [
         ],
 
         // Tamaño máximo de imagen/PDF que se envía a la IA (MB).
+        // Convertir HEIC a JPEG (temporal, solo para leerlo) si hay Imagick con HEIC.
+        'heic_convert' => (bool) env('ASSISTANT_EXPENSES_HEIC_CONVERT', true),
+
         'ocr_max_mb' => (int) env('ASSISTANT_EXPENSES_OCR_MAX_MB', 15),
 
         // Estimación CONSERVADORA de tokens de entrada cuando OpenAI no puede

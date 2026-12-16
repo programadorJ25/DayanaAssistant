@@ -3,6 +3,9 @@
 .env
 .env.backup
 .env.production
+# Entornos locales (p. ej. .env.dayanatest con el bot de pruebas): nunca al repositorio.
+.env.*
+!.env.example
 .phpactor.json
 .phpunit.result.cache
 /.fleet

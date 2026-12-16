@@ -68,7 +68,8 @@ class OpenAIService
         $reservation = $this->usage->reserve(
             $model,
             $inputTokens,
-            $maxOutputTokens
+            $maxOutputTokens,
+            (string) ($options['operation'] ?? 'text')
         );
 
         try {

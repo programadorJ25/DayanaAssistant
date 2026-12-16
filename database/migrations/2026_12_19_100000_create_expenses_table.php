@@ -53,9 +53,13 @@ return new class extends Migration
             // receipt | assumed | user
             $table->string('currency_source', 10)->nullable();
 
-            // efectivo | tarjeta | transferencia | otro. Solo últimos 4 dígitos.
+            // efectivo | tarjeta_empresa | tarjeta_personal | tarjeta (sin definir)
+            // | transferencia | otro. De la tarjeta solo se guardan los últimos 4 dígitos.
             $table->string('payment_method', 20)->nullable();
             $table->char('payment_last4', 4)->nullable();
+
+            // null = por definir; true = requiere reembolso al usuario.
+            $table->boolean('reimbursable')->nullable();
 
             // Idempotencia y duplicados.
             $table->unsignedBigInteger('source_update_id')->nullable();

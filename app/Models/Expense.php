@@ -27,7 +27,7 @@ class Expense extends Model
         'expense_date', 'expense_time', 'date_source',
         'total_amount', 'subtotal_amount', 'tax_amount',
         'currency', 'currency_source',
-        'payment_method', 'payment_last4',
+        'payment_method', 'payment_last4', 'reimbursable',
         'source_update_id', 'telegram_file_unique_id', 'telegram_file_id',
         'receipt_name', 'receipt_mime', 'receipt_sha256',
         'extraction', 'ocr_attempts', 'ocr_error',
@@ -42,6 +42,7 @@ class Expense extends Model
         'expense_date' => 'date:Y-m-d',
         'extraction' => 'array',
         'ocr_attempts' => 'integer',
+        'reimbursable' => 'boolean',
         'confirmed_at' => 'datetime',
         'verified_at' => 'datetime',
     ];

@@ -599,7 +599,7 @@ class TelegramMessageHandler
         if (($parts[0] ?? '') === '') {
             return "✏️ Utiliza /corregir 12 total 350.50\n"
                 . 'Campos: total, moneda, fecha, comercio, concepto, categoria, '
-                . 'folio, pago, tarjeta, viaje, area, proyecto.';
+                . 'folio, pago, reembolso, tarjeta, viaje, area, proyecto.';
         }
 
         $id = $this->parseExpenseId($parts[0]);
@@ -1087,6 +1087,7 @@ class TelegramMessageHandler
             . "/gastos viaje Nombre - Gastos de un viaje\n"
             . "/gastos pendientes - Por confirmar\n"
             . "/gastos porcomprobar - Por comprobar\n"
+            . "/gastos reembolso - Por reembolsar\n"
             . "/confirmar 12 - Confirmar gasto\n"
             . "/corregir 12 total 350.50 - Corregir datos\n"
             . "/descartar 12 - Descartar gasto\n"

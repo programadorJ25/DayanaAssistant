@@ -200,7 +200,8 @@ class AiUsageService
     public function reserve(
         string $model,
         int $inputTokens,
-        int $maxOutputTokens
+        int $maxOutputTokens,
+        string $operation = 'text'
     ): AiUsageLog {
         // Serializar la comprobación y reserva
         // para evitar que dos solicitudes gasten
@@ -211,7 +212,8 @@ class AiUsageService
         )->block(5, function () use (
             $model,
             $inputTokens,
-            $maxOutputTokens
+            $maxOutputTokens,
+            $operation
         ) {
             $this->assertAvailable();
 
@@ -248,7 +250,7 @@ class AiUsageService
                 'request_uuid' => (string) Str::uuid(),
                 'provider' => 'openai',
                 'model' => $model,
-                'operation' => 'text',
+                'operation' => $operation,
                 'status' => 'reserved',
                 'reserved_cost_usd' => $reservation,
                 'metadata' => [

@@ -71,7 +71,10 @@ class ReceiptExtractionService
                 $input,
                 $this->instructions(),
                 [$this->tool()],
-                ['tool_choice' => ['type' => 'function', 'name' => self::TOOL]]
+                [
+                    'tool_choice' => ['type' => 'function', 'name' => self::TOOL],
+                    'operation' => 'receipt_ocr',
+                ]
             );
         } catch (AiBudgetExceededException $e) {
             throw $e;
@@ -119,8 +122,50 @@ class ReceiptExtractionService
             ];
         }
 
-        // HEIC y otros formatos: la evidencia se conserva, pero no se lee.
+        // HEIC/HEIF: conversión temporal a JPEG solo para leerlo (el original
+        // no se toca). Requiere Imagick con soporte HEIC; si no está, la
+        // evidencia se conserva y se captura a mano.
+        if (in_array($mime, ['image/heic', 'image/heif'], true)) {
+            $jpeg = config('assistant.expenses.heic_convert', true)
+                ? $this->heicToJpeg($contents)
+                : null;
+
+            if ($jpeg !== null) {
+                return [
+                    'type' => 'input_image',
+                    'image_url' => 'data:image/jpeg;base64,' . base64_encode($jpeg),
+                    'detail' => 'high',
+                ];
+            }
+        }
+
         throw new ExtractionFailedException('unsupported');
+    }
+
+    protected function heicToJpeg(string $contents): ?string
+    {
+        if (!class_exists(\Imagick::class)) {
+            return null;
+        }
+
+        try {
+            $img = new \Imagick();
+            $img->readImageBlob($contents);
+
+            if (method_exists($img, 'autoOrient')) {
+                $img->autoOrient();
+            }
+
+            $img->setImageFormat('jpeg');
+            $img->setImageCompressionQuality(85);
+
+            $blob = $img->getImageBlob();
+            $img->clear();
+
+            return $blob !== '' ? $blob : null;
+        } catch (\Throwable $e) {
+            return null;
+        }
     }
 
     protected function instructions(): string
