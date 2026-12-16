@@ -86,8 +86,7 @@ class GoogleDriveTest extends TestCase
 
     protected function connect(int $expiresInMinutes = 60): GoogleConnection
     {
-        return GoogleConnection::create([
-            'user_id' => $this->user->id,
+        return GoogleConnection::updateOrCreate(['user_id' => $this->user->id], [
             'google_email' => 'juan@example.test',
             'access_token' => 'ya29.test-access',
             'refresh_token' => '1//test-refresh',
