@@ -396,14 +396,15 @@ class ReliabilityTest extends TestCase
     public function test_a_sudden_topic_change_does_not_touch_existing_tasks(): void
     {
         $ids = $this->sixTasks();
-        $before = Task::pluck('updated_at', 'id')->all();
+        $before = Task::all()->mapWithKeys(fn($t) => [$t->id => $t->updated_at->format('Y-m-d H:i:s.u')])->all();
 
         $this->fakeAi([$this->finalText('Un chiste.')]);
 
         $this->process('Cuéntame un chiste', 5011);
 
         $this->assertSame(6, Task::count());
-        $this->assertSame($before, Task::pluck('updated_at', 'id')->all());
+        $after = Task::all()->mapWithKeys(fn($t) => [$t->id => $t->updated_at->format('Y-m-d H:i:s.u')])->all();
+        $this->assertSame($before, $after);
     }
 
     // --------------- 10: OpenAI caído antes y a mitad de la solicitud ---------------
