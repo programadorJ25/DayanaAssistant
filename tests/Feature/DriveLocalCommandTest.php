@@ -120,7 +120,7 @@ class DriveLocalCommandTest extends TestCase
                 ];
                 $this->remote[] = $file;
 
-                return Http::response($this->json($file), 200);
+                return Http::response($this->fileJson($file), 200);
             }
 
             // Un archivo: descarga o metadatos
@@ -139,7 +139,7 @@ class DriveLocalCommandTest extends TestCase
                     return Http::response($bytes, 200);
                 }
 
-                return Http::response($this->json($file), 200);
+                return Http::response($this->fileJson($file), 200);
             }
 
             // Búsquedas y creación de carpetas
@@ -151,7 +151,7 @@ class DriveLocalCommandTest extends TestCase
                     $found = collect($this->remote)->firstWhere('key', $k[1]);
 
                     return Http::response(
-                        ['files' => $found ? [$this->json($found)] : []],
+                        ['files' => $found ? [$this->fileJson($found)] : []],
                         200
                     );
                 }
@@ -163,7 +163,7 @@ class DriveLocalCommandTest extends TestCase
         });
     }
 
-    protected function json(array $file): array
+    protected function fileJson(array $file): array
     {
         return [
             'id' => $file['id'],
