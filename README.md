@@ -27,7 +27,8 @@ Telegram -> (polling: telegram:listen | webhook: /api/telegram/webhook)
          -> ProcessTelegramUpdate -> TelegramMessageHandler
          -> comandos directos | AssistantService -> OpenAI -> servicios
          -> TelegramService -> Telegram
-Cron -> schedule:run -> assistant:notify, WorkerHeartbeat, assistant:health
+Cron -> schedule:run -> assistant:notify, WorkerHeartbeat
+Cron -> assistant:health (independiente de MySQL; ver docs/DEPLOYMENT.md)
 ```
 
 ## Puesta en marcha local

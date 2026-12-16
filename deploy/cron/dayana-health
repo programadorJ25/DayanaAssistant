@@ -1,0 +1,13 @@
+# Instalar como /etc/cron.d/dayana-health (propietario root, modo 644).
+#
+# Comprobación de salud cada 5 minutos, alertas por Telegram y ping al
+# monitor externo. Se ejecuta desde cron y NO desde el scheduler de Laravel,
+# porque el scheduler depende de la base de datos para sus candados y dejaría
+# de correr justo cuando MySQL falla.
+#
+# Corre como www-data para que el estado de las alertas (archivos en
+# storage/framework/cache) conserve los permisos correctos. `flock -n`
+# evita ejecuciones simultáneas.
+#
+# Ajusta la ruta del proyecto si el VPS usa otra.
+*/5 * * * * www-data cd /var/www/jh-assistant && flock -n /tmp/dayana-health.lock php artisan assistant:health --alert --ping >> storage/logs/health-cron.log 2>&1

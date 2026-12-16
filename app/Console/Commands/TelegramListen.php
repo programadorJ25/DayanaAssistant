@@ -116,7 +116,7 @@ class TelegramListen extends Command
                 // diez, para no saturar la bitácora.
                 if ($failures === 1 || $failures % 10 === 0) {
                     $this->error(
-                        'Error de Telegram: '
+                        'Error del listener: '
                         . get_class($e)
                         . " (fallo consecutivo {$failures})"
                     );

@@ -7,12 +7,16 @@
 #   - NUNCA arranca un proceso en STOPPED (detenido a propósito con
 #     `supervisorctl stop`).
 #   - No hace nada mientras exista el archivo de mantenimiento.
+#   - No hace nada si Laravel está en `artisan down` (despliegue en curso).
 #   - Espera un tiempo de enfriamiento entre arranques del mismo proceso.
+#   - Solo corre una instancia a la vez (flock): si la corrida anterior sigue
+#     en curso, la nueva sale sin hacer nada.
 #
 # Variables opcionales:
 #   DAYANA_PROGRAMS            programas a vigilar (default: listener y worker)
 #   SUPERVISORCTL              comando de supervisorctl
 #   DAYANA_MAINTENANCE_FLAG    archivo que pausa el vigilante
+#   DAYANA_DOWN_FILE           archivo de `artisan down` (también pausa)
 #   DAYANA_WATCHDOG_STATE_DIR  carpeta de estado
 #   DAYANA_WATCHDOG_COOLDOWN   segundos entre arranques (default 120)
 #   DRY_RUN=1                  solo registra, no arranca nada
@@ -22,6 +26,7 @@ set -u
 PROGRAMS="${DAYANA_PROGRAMS:-dayana-listener dayana-worker}"
 SUPERVISORCTL="${SUPERVISORCTL:-supervisorctl}"
 MAINTENANCE_FLAG="${DAYANA_MAINTENANCE_FLAG:-/var/www/jh-assistant/storage/framework/dayana.maintenance}"
+DOWN_FILE="${DAYANA_DOWN_FILE:-/var/www/jh-assistant/storage/framework/down}"
 STATE_DIR="${DAYANA_WATCHDOG_STATE_DIR:-/var/tmp/dayana-watchdog}"
 COOLDOWN="${DAYANA_WATCHDOG_COOLDOWN:-120}"
 DRY_RUN="${DRY_RUN:-0}"
@@ -34,11 +39,25 @@ log() {
 }
 
 # Mantenimiento: no hacer nada y no registrar ruido.
-if [ -e "$MAINTENANCE_FLAG" ]; then
+if [ -e "$MAINTENANCE_FLAG" ] || [ -e "$DOWN_FILE" ]; then
     exit 0
 fi
 
 mkdir -p "$STATE_DIR" 2>/dev/null || true
+
+# Una sola instancia a la vez. La primera corrida se vuelve a ejecutar
+# a sí misma bajo flock; si el candado está ocupado, sale (código 99).
+# Sin flock (no debería pasar en Ubuntu) se sigue sin candado y solo
+# protege el tiempo de enfriamiento.
+if [ "${DAYANA_WATCHDOG_LOCKED:-0}" != "1" ] && command -v flock >/dev/null 2>&1; then
+    DAYANA_WATCHDOG_LOCKED=1 flock -n -E 99 "$STATE_DIR/watchdog.lock" sh "$0" "$@"
+    rc=$?
+    if [ "$rc" -eq 99 ]; then
+        log "Otra ejecución sigue en curso; esta se omite."
+        exit 0
+    fi
+    exit "$rc"
+fi
 
 for name in $PROGRAMS; do
     line=$($SUPERVISORCTL status "$name" 2>&1 | head -n 1)

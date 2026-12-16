@@ -1,0 +1,6 @@
+# Instalar como /etc/cron.d/dayana-backup (propietario root, modo 644)
+# SOLO después de que Juan apruebe la política de docs/BACKUP_RESTORE.md.
+#
+# Respaldo diario a las 03:30 (hora del servidor). Requiere el archivo de
+# credenciales /root/.dayana-backup.cnf (chmod 600) y el nombre de la base.
+30 3 * * * root DAYANA_DB_NAME=nombre_de_la_base flock -n /tmp/dayana-backup.lock sh /var/www/jh-assistant/deploy/bin/dayana-backup.sh >> /var/log/dayana-backup.log 2>&1

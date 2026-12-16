@@ -1,4 +1,4 @@
 # Instalar como /etc/cron.d/dayana-watchdog (propietario root, modo 644).
 # Revisa cada minuto si algún proceso de Dayana quedó en FATAL.
 # No toca procesos detenidos a propósito ni actúa durante mantenimiento.
-* * * * * root /var/www/jh-assistant/deploy/bin/dayana-watchdog.sh >> /var/log/dayana-watchdog.log 2>&1
+* * * * * root sh /var/www/jh-assistant/deploy/bin/dayana-watchdog.sh >> /var/log/dayana-watchdog.log 2>&1

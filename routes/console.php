@@ -17,7 +17,6 @@ Schedule::command('assistant:notify')
 Schedule::job(new WorkerHeartbeat)
     ->everyFiveMinutes();
 
-// Comprobación de salud, alertas y ping al monitor externo.
-Schedule::command('assistant:health --alert --ping')
-    ->everyFiveMinutes()
-    ->withoutOverlapping(10);
+// assistant:health NO se programa aquí: el scheduler usa el caché de la
+// base de datos para sus candados y dejaría de correr justo cuando MySQL
+// falla. Se ejecuta desde cron: deploy/cron/dayana-health.

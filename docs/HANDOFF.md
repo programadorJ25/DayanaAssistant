@@ -7,7 +7,7 @@ autorización de Juan).
 
 | Etapa | Alcance | Estado |
 |---|---|---|
-| 1 | Estabilización: wait-for-db, Supervisor, vigilante, salud, documentación, pruebas | implementada; pendiente de revisión y de validar pruebas PHPUnit en un entorno con dependencias |
+| 1 | Estabilización: wait-for-db, Supervisor, vigilante, salud, documentación, pruebas | implementada y probada (PHPUnit local); observaciones de la revisión atendidas en un segundo commit; pendiente de revisión final |
 | 2 | Memoria persistente | no iniciada |
 | 3 | Lenguaje natural | no iniciada |
 
@@ -18,6 +18,11 @@ autorización de Juan).
   `stopwaitsecs` 700 s.
 - Migraciones solo aditivas y no destructivas.
 - Sin reprocesar jobs antiguos ni desplegar a producción sin autorización.
+  No se asume que los jobs pendientes del incidente sigan existiendo.
+- `assistant:health` corre por cron (no por el scheduler) y guarda su estado
+  en archivos, para seguir funcionando con MySQL caído.
+- Monitor externo y política de respaldos: pendientes (ver `docs/DEPLOYMENT.md`
+  sección 10).
 
 ## Reglas operativas
 

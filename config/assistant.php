@@ -75,6 +75,10 @@ return [
     ],
 
     'health' => [
+        // Almacén de caché para el estado de las alertas. Debe
+        // funcionar sin MySQL (por eso "file" y no "database").
+        'state_store' => env('ASSISTANT_HEALTH_STATE_STORE', 'file'),
+
         // Archivo que pausa vigilante y alertas durante mantenimiento.
         'maintenance_flag' => env(
             'ASSISTANT_MAINTENANCE_FLAG',

@@ -26,6 +26,9 @@
         <env name="DB_CONNECTION" value="sqlite"/>
         <env name="DB_DATABASE" value=":memory:"/>
         <env name="DB_URL" value=""/>
+        <!-- La cola de base de datos usa la misma conexión SQLite de las
+             pruebas, aunque el .env local apunte a MySQL. -->
+        <env name="DB_QUEUE_CONNECTION" value="sqlite"/>
         <env name="MAIL_MAILER" value="array"/>
         <env name="QUEUE_CONNECTION" value="sync"/>
         <env name="SESSION_DRIVER" value="array"/>

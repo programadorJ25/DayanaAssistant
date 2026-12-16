@@ -37,15 +37,39 @@ class HealthService
 
         // Sin base de datos no se pueden evaluar las demás.
         if ($database['status'] === self::OK) {
-            $checks[] = $this->checkQueueConfig();
-            $checks[] = $this->checkWorkerHeartbeat();
-            $checks[] = $this->checkQueueBacklog();
-            $checks[] = $this->checkListenerHeartbeat();
-            $checks[] = $this->checkStaleUpdates();
-            $checks[] = $this->checkFailedJobs();
+            // Si la base de datos cae a mitad de la revisión, cada
+            // comprobación falla de forma controlada en lugar de
+            // abortar el comando.
+            $checks[] = $this->safely(
+                'configuracion_de_cola',
+                fn() => $this->checkQueueConfig()
+            );
+            $checks[] = $this->safely(
+                'latido_del_worker',
+                fn() => $this->checkWorkerHeartbeat()
+            );
+            $checks[] = $this->safely(
+                'cola_telegram',
+                fn() => $this->checkQueueBacklog()
+            );
+            $checks[] = $this->safely(
+                'latido_del_listener',
+                fn() => $this->checkListenerHeartbeat()
+            );
+            $checks[] = $this->safely(
+                'mensajes_sin_procesar',
+                fn() => $this->checkStaleUpdates()
+            );
+            $checks[] = $this->safely(
+                'jobs_fallidos',
+                fn() => $this->checkFailedJobs()
+            );
 
             if ($includeTelegram) {
-                $checks[] = $this->checkTelegram();
+                $checks[] = $this->safely(
+                    'telegram',
+                    fn() => $this->checkTelegram()
+                );
             }
         }
 
@@ -54,6 +78,36 @@ class HealthService
             'checks' => $checks,
             'generated_at' => now()->toIso8601String(),
         ];
+    }
+
+    /**
+     * Almacén para el estado de las alertas (cooldown y "en alerta").
+     *
+     * Por defecto es el almacén de archivos: así las alertas siguen
+     * funcionando cuando MySQL está caído, que es justo cuando más
+     * hacen falta. Las pruebas lo cambian a "array".
+     */
+    protected function state(): \Illuminate\Contracts\Cache\Repository
+    {
+        return Cache::store(
+            (string) config('assistant.health.state_store', 'file')
+        );
+    }
+
+    /**
+     * Ejecutar una comprobación sin que una excepción aborte el resto.
+     */
+    protected function safely(string $name, callable $check): array
+    {
+        try {
+            return $check();
+        } catch (Throwable $e) {
+            return $this->check(
+                $name,
+                self::FAIL,
+                'No se pudo comprobar (' . get_class($e) . ').'
+            );
+        }
     }
 
     public function overall(array $checks): string
@@ -99,7 +153,7 @@ class HealthService
         ));
 
         if ($failing === []) {
-            if (Cache::pull(self::ALERTING_KEY)) {
+            if ($this->state()->pull(self::ALERTING_KEY)) {
                 return $this->send(
                     "✅ Dayana se recuperó. "
                         . "Las comprobaciones de salud vuelven a estar en orden."
@@ -120,7 +174,7 @@ class HealthService
             60
         ));
 
-        if (!Cache::add($key, 1, now()->addMinutes($cooldown))) {
+        if (!$this->state()->add($key, 1, now()->addMinutes($cooldown))) {
             return false;
         }
 
@@ -135,10 +189,10 @@ class HealthService
         );
 
         if ($sent) {
-            Cache::forever(self::ALERTING_KEY, 1);
+            $this->state()->forever(self::ALERTING_KEY, 1);
         } else {
             // Reintentar en la siguiente comprobación.
-            Cache::forget($key);
+            $this->state()->forget($key);
         }
 
         return $sent;

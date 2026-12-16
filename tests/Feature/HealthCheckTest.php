@@ -28,6 +28,10 @@ class HealthCheckTest extends TestCase
 
         config(['services.telegram.mode' => 'polling']);
 
+        // En producción el estado de las alertas vive en archivos;
+        // en las pruebas, en memoria.
+        config(['assistant.health.state_store' => 'array']);
+
         $this->maintenanceFlag = sys_get_temp_dir()
             . '/dayana-test-' . Str::random(8) . '.maintenance';
 
