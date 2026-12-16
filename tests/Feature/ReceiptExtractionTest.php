@@ -29,21 +29,22 @@ class ReceiptExtractionTest extends TestCase
 
     public function test_amounts_are_normalized_to_two_decimal_strings(): void
     {
+        // Pares [entrada, esperado]: una llave float se truncaría a entero.
         $cases = [
-            '1,234.50' => '1234.50',
-            '1.234,50' => '1234.50',
-            '$ 1 234.5' => '1234.50',
-            '1234' => '1234.00',
-            '12,5' => '12.50',
-            '1,234' => '1234.00',
-            '1.234' => '1234.00',
-            '0.10' => '0.10',
-            '007.00' => '7.00',
-            1234.5 => '1234.50',
-            9999999.99 => '9999999.99',
+            ['1,234.50', '1234.50'],
+            ['1.234,50', '1234.50'],
+            ['$ 1 234.5', '1234.50'],
+            ['1234', '1234.00'],
+            ['12,5', '12.50'],
+            ['1,234', '1234.00'],
+            ['1.234', '1234.00'],
+            ['0.10', '0.10'],
+            ['007.00', '7.00'],
+            [1234.5, '1234.50'],
+            [9999999.99, '9999999.99'],
         ];
 
-        foreach ($cases as $input => $expected) {
+        foreach ($cases as [$input, $expected]) {
             $this->assertSame($expected, $this->svc->amount($input), (string) $input);
         }
     }

@@ -37,6 +37,7 @@ class ExpensesTest extends TestCase
 
     /** HTTP que devuelve OpenAI (200 = correcto). */
     protected int $aiStatus = 200;
+    protected int $aiResponses = 0;
 
     /** Fallas de Telegram (solo getFile) y de conteo de tokens, configurables por prueba. */
     protected bool $getFileFails = false;
@@ -114,7 +115,8 @@ class ExpensesTest extends TestCase
     protected function openAiResponse(array $args): array
     {
         return [
-            'id' => 'resp_test',
+            // OpenAI entrega un id distinto por respuesta (la columna es única).
+            'id' => 'resp_test_' . (++$this->aiResponses),
             'model' => 'gpt-5-mini',
             'usage' => ['input_tokens' => 1500, 'output_tokens' => 120, 'total_tokens' => 1620],
             'output' => [[
@@ -1007,7 +1009,7 @@ class ExpensesTest extends TestCase
             'instrucciones'
         );
 
-        $this->assertSame('resp_test', $result['id']);
+        $this->assertStringStartsWith('resp_test_', $result['id']);
 
         // La imagen original sí viajó completa a OpenAI.
         Http::assertSent(fn(Request $r) => str_ends_with($r->url(), '/v1/responses')
