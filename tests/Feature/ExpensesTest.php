@@ -272,8 +272,9 @@ class ExpensesTest extends TestCase
                 && $r['store'] === false;
         });
 
-        // Quedó registrado en el control de gasto de IA.
+        // Quedó registrado en el control de gasto de IA, con operación propia.
         $this->assertSame(1, AiUsageLog::where('status', 'completed')->count());
+        $this->assertSame(1, AiUsageLog::where('operation', 'receipt_ocr')->count());
     }
 
     public function test_unreadable_data_is_not_invented(): void
@@ -726,6 +727,25 @@ class ExpensesTest extends TestCase
         $this->assertSame(Expense::RECEIPT_RECEIVED, $e->status);
         $this->assertSame('download_failed', $e->ocr_error);
         $this->assertSame('big-AAA', $e->telegram_file_id);
+
+        // Nunca se presenta como evidencia almacenada y el aviso es claro.
+        $this->assertNull($e->drive_file_id);
+        $this->assertSame(0, DriveFile::count());
+        $this->assertSame(0, $this->openAiCalls());
+        $this->assertStringContainsString('no pude descargarlo', $this->lastText());
+        $this->assertStringContainsString("/gasto reintentar {$e->id}", $this->lastText());
+
+        $this->say("/gasto ver {$e->id}", 6302);
+        $this->assertStringContainsString('NO guardado todavía (falló la descarga desde Telegram)', $this->lastText());
+        $this->assertStringNotContainsString('guardado en Drive', $this->lastText());
+
+        // Al reintentar con Telegram disponible queda guardado, sin duplicar.
+        $this->getFileFails = false;
+        $this->say("/gasto reintentar {$e->id}", 6303);
+
+        $this->assertSame(1, Expense::count());
+        $this->assertSame(1, DriveFile::count());
+        $this->assertSame(Expense::PENDING_CONFIRMATION, $e->fresh()->status);
     }
 
     // ---------------- duplicados ----------------
@@ -1014,5 +1034,152 @@ class ExpensesTest extends TestCase
         // La imagen original sí viajó completa a OpenAI.
         Http::assertSent(fn(Request $r) => str_ends_with($r->url(), '/v1/responses')
             && strlen($r['input'][0]['content'][1]['image_url']) === strlen($big));
+    }
+
+    // ---------------- estados separados, pago y reembolso ----------------
+
+    public function test_data_receipt_and_administrative_proof_are_separate_states(): void
+    {
+        $e = $this->receipt();
+
+        $this->assertStringContainsString('Datos: por confirmar', $this->lastText());
+        $this->assertStringContainsString('Comprobante: guardado en Drive', $this->lastText());
+        $this->assertStringNotContainsString('Comprobación administrativa', $this->lastText());
+
+        $this->say("/confirmar {$e->id}", 10001);
+
+        $text = $this->lastText();
+        $this->assertStringContainsString('Datos: confirmados', $text);
+        // Con ticket guardado nunca aparece como gasto sin evidencia.
+        $this->assertStringContainsString('Comprobante: guardado en Drive', $text);
+        $this->assertStringNotContainsString('sin comprobante', $text);
+        $this->assertStringContainsString('Comprobación administrativa: pendiente de comprobar', $text);
+
+        $this->say('/gastos porcomprobar', 10002);
+        $this->assertStringContainsString("#{$e->id}", $this->lastText());
+        $this->assertStringContainsString('📎', $this->lastText());
+        $this->assertStringNotContainsString('sin ticket', $this->lastText());
+
+        $this->say("/comprobado {$e->id}", 10003);
+
+        $text = $this->lastText();
+        $this->assertStringContainsString('Comprobación administrativa: comprobada', $text . app(\App\Services\ExpenseService::class)->render($e->fresh()));
+        $this->assertStringContainsString('Comprobante: guardado en Drive', app(\App\Services\ExpenseService::class)->render($e->fresh()));
+    }
+
+    public function test_manual_expenses_are_marked_without_ticket(): void
+    {
+        $this->manual('80 estacionamiento', 10101);
+
+        $this->say('/gastos hoy', 10102);
+
+        $this->assertStringContainsString('sin ticket', $this->lastText());
+    }
+
+    public function test_payment_source_and_reimbursement_can_be_set_and_queried(): void
+    {
+        $e = $this->receipt();
+
+        // La IA solo sabe que fue "tarjeta": se pide definir cuál.
+        $this->assertSame('tarjeta', $e->payment_method);
+        $this->assertStringContainsString('tarjeta empresarial o personal', $this->lastText());
+        $this->assertStringContainsString('Reembolso: por definir', $this->lastText());
+
+        $this->say("/corregir {$e->id} pago personal reembolso si", 10201);
+
+        $e->refresh();
+        $this->assertSame('tarjeta_personal', $e->payment_method);
+        $this->assertTrue($e->reimbursable);
+        $this->assertSame('4321', $e->payment_last4);
+        $this->assertStringContainsString('tarjeta personal ****4321', $this->lastText());
+        $this->assertStringContainsString('sí, requiere reembolso', $this->lastText());
+
+        $this->say("/confirmar {$e->id}", 10202);
+        $other = $this->manual('50 taxi', 10203);
+        $this->say("/corregir {$other->id} pago empresa reembolso no", 10204);
+
+        $this->assertSame('tarjeta_empresa', $other->fresh()->payment_method);
+        $this->assertFalse($other->fresh()->reimbursable);
+
+        $this->say('/gastos reembolso', 10205);
+        $this->assertStringContainsString("#{$e->id}", $this->lastText());
+        $this->assertStringNotContainsString("#{$other->id}", $this->lastText());
+
+        $this->say("/corregir {$e->id} reembolso pendiente", 10206);
+        $this->assertNull($e->fresh()->reimbursable);
+
+        foreach (['reembolso quizas', 'pago bitcoin', 'pago tarjeta'] as $i => $args) {
+            $this->say("/corregir {$e->id} {$args}", 10210 + $i);
+            $this->assertStringStartsWith('⚠️', $this->lastText(), $args);
+        }
+    }
+
+    public function test_cash_and_transfer_payment_values(): void
+    {
+        $a = $this->manual('10 agua', 10301);
+
+        $this->say("/corregir {$a->id} pago efectivo", 10302);
+        $this->assertSame('efectivo', $a->fresh()->payment_method);
+
+        $this->say("/corregir {$a->id} pago transferencia", 10303);
+        $this->assertSame('transferencia', $a->fresh()->payment_method);
+    }
+
+    // ---------------- nada inferido sin confirmar ----------------
+
+    public function test_total_is_never_inferred_from_subtotal_and_tax(): void
+    {
+        $this->ai = $this->aiData(['total' => null, 'subtotal' => '100.00', 'tax' => '16.00']);
+
+        $e = $this->receipt();
+
+        $this->assertNull($e->total_amount);
+        $this->assertSame('100.00', (string) $e->subtotal_amount);
+
+        $this->say("/confirmar {$e->id}", 10401);
+        $this->assertStringContainsString('Falta el importe', $this->lastText());
+        $this->assertSame(Expense::PENDING_CONFIRMATION, $e->fresh()->status);
+    }
+
+    public function test_assumed_currency_is_flagged_in_lists_and_totals(): void
+    {
+        $this->manual('100 comida', 10501);          // moneda supuesta
+        $this->manual('20 usd propina', 10502);      // moneda indicada
+        $this->manual('50 mxn gasolina', 10503);     // moneda indicada
+
+        $this->say('/gastos hoy', 10504);
+
+        $text = $this->lastText();
+        $this->assertStringContainsString('100.00 MXN*', $text);
+        $this->assertStringNotContainsString('20.00 USD*', $text);
+        $this->assertStringNotContainsString('50.00 MXN*', $text);
+        $this->assertStringContainsString('incluye 1 con moneda supuesta', $text);
+        $this->assertStringContainsString('150.00 MXN', $text);
+        $this->assertStringContainsString('20.00 USD', $text);
+        $this->assertStringContainsString('Moneda supuesta', $text);
+
+        // Al corregirla el marcador desaparece.
+        $e = Expense::where('source_update_id', 10501)->firstOrFail();
+        $this->say("/corregir {$e->id} moneda MXN", 10505);
+        $this->say('/gastos hoy', 10506);
+        $this->assertStringNotContainsString('MXN*', $this->lastText());
+    }
+
+    // ---------------- consumo de IA ----------------
+
+    public function test_usage_command_reports_cost_per_receipt(): void
+    {
+        $this->artisan('expenses:usage')
+            ->expectsOutputToContain('Todavía no hay lecturas')
+            ->assertSuccessful();
+
+        $this->receipt(10601, 'U1');
+        $this->receipt(10602, 'U2');
+
+        $this->artisan('expenses:usage')
+            ->expectsOutputToContain('costo promedio por comprobante')
+            ->assertSuccessful();
+
+        $this->assertSame(2, AiUsageLog::where('operation', 'receipt_ocr')->count());
     }
 }

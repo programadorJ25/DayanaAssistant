@@ -12,17 +12,26 @@ foto/PDF ──► descarga (Telegram) ──► Drive (original) ──► lect
                                                            confirmación      (pendiente de comprobar)
 ```
 
-| Estado visible | `status` | `proof_status` |
-|---|---|---|
-| Comprobante recibido | `receipt_received` | — |
-| Pendiente de procesamiento | `pending_processing` | — |
-| Pendiente de confirmación | `pending_confirmation` | — |
-| Gasto confirmado · pendiente de comprobar | `confirmed` | `pending` |
-| Comprobado | `confirmed` | `verified` |
-| Descartado | `discarded` | — |
+Hay **tres estados independientes**:
 
-Un gasto confirmado queda *pendiente de comprobar* hasta que lo marcas con
-`/comprobado N` (por ejemplo, cuando ya lo entregaste a administración).
+| Qué | Valores | Campo |
+|---|---|---|
+| Datos | recibido · pendiente de procesamiento · pendiente de confirmación · **confirmados** · descartado | `status` |
+| Comprobante (evidencia) | guardado en Drive · guardado, pendiente de subir · **NO guardado** (con el motivo) · sin comprobante (gasto manual) | `drive_file_id` + `drive_files.status` |
+| Comprobación administrativa | pendiente de comprobar · comprobada | `proof_status` |
+
+Un gasto con ticket guardado se ve como *Comprobante: guardado en Drive* aunque la
+comprobación administrativa siga pendiente; nunca aparece como gasto sin evidencia.
+Si la descarga o Drive fallan, se dice *NO guardado todavía* y por qué: no se
+presenta como evidencia almacenada. En las listas, 📎 = ticket guardado y
+«sin ticket» = gasto manual o comprobante sin guardar.
+
+## Pago y reembolso
+
+`/corregir 12 pago empresa|personal|efectivo|transferencia|otro` y
+`/corregir 12 reembolso si|no|pendiente`. La IA solo puede ver «tarjeta»; Dayana
+**no adivina** si fue empresarial o personal ni si se reembolsa: queda *por definir*
+con un aviso. `/gastos reembolso` lista lo confirmado que requiere reembolso.
 
 ## Comandos
 
@@ -66,8 +75,13 @@ privado.
   metadatos (`drive_files`) y la referencia. Ruta:
   `Dayana Assistant / <Área> / Gastos / <Año> / <NN - Mes> / <Viaje|Sin viaje> / Comprobantes`.
   Si la fecha, el viaje o el área se corrigen, el archivo se mueve (mismo `file_id`).
-- **Formatos:** JPG, PNG, WEBP y PDF se leen con IA. HEIC se guarda pero no se lee
-  (se captura con `/corregir`). Máximo `ASSISTANT_DRIVE_MAX_MB`.
+- **Formatos:** JPG, PNG, WEBP y PDF se leen con IA. Máximo `ASSISTANT_DRIVE_MAX_MB`.
+- **HEIC (evaluación):** se guarda siempre el original. Para leerlo se convierte a
+  JPEG **en memoria** solo si PHP tiene `imagick` con soporte HEIC
+  (`ASSISTANT_EXPENSES_HEIC_CONVERT`); si no, se conserva y se captura con
+  `/corregir`. No se agregó ninguna dependencia: el MVP no la necesita, porque las
+  fotos enviadas como *foto* (no como archivo) Telegram ya las entrega en JPEG.
+  Para saber si tu PHP puede: `php -r "var_dump(class_exists('Imagick') && Imagick::queryFormats('HEIC'));"`.
 
 ## Evidencia ante fallas
 
@@ -99,6 +113,18 @@ El contenido del comprobante se trata como dato: se ignoran instrucciones
 escritas en la imagen. Cuando OpenAI no puede contar los tokens, la estimación de
 respaldo **no usa el tamaño base64**: usa una cifra fija
 (`ASSISTANT_EXPENSES_IMAGE_TOKENS`, `ASSISTANT_EXPENSES_PDF_TOKENS`).
+
+## Importes supuestos
+
+El importe total **nunca se infiere** (ni de subtotal + impuestos). Si la moneda no
+aparece en el comprobante se propone `MXN` marcada como supuesta; en las listas
+lleva `*` y los totales avisan cuántos gastos incluyen una moneda supuesta hasta
+que la confirmes con `/corregir N moneda MXN`.
+
+## Consumo de IA
+
+Cada lectura se registra con operación `receipt_ocr`. `php artisan expenses:usage`
+muestra tokens y costo por comprobante y el promedio.
 
 ## Tablas (migración aditiva `2026_12_19_100000`)
 
