@@ -17,7 +17,9 @@ class TelegramMessageHandler
         protected AssistantService $assistant,
         protected AiUsageService $usage,
         protected FieldService $field,
-        protected MemoryService $memory
+        protected MemoryService $memory,
+        protected GoogleOAuthService $google,
+        protected DriveStorageService $driveStorage
     ) {}
 
     public function handle(array $update): void
@@ -129,6 +131,11 @@ class TelegramMessageHandler
                 ),
 
                 '/cerrarvisita' => $this->closeFieldVisit(
+                    $user,
+                    $arguments
+                ),
+
+                '/drive' => $this->driveCommand(
                     $user,
                     $arguments
                 ),
@@ -276,6 +283,61 @@ class TelegramMessageHandler
             . "cuando la necesites.";
     }
 
+
+    /**
+     * /drive [conectar|desconectar|reintentar]: sin IA.
+     */
+    protected function driveCommand(User $user, string $arguments): string
+    {
+        $action = mb_strtolower(trim($arguments));
+
+        if (!$this->google->isAdmin($user)) {
+            return '⛔ Solo el administrador puede usar /drive.';
+        }
+
+        if ($action === 'conectar') {
+            if (!$this->google->configured()) {
+                return '⚠️ Google no está configurado en el servidor '
+                    . '(faltan variables GOOGLE_* en el entorno).';
+            }
+
+            $link = \Illuminate\Support\Facades\URL::temporarySignedRoute(
+                'google.connect',
+                now()->addMinutes(10),
+                ['u' => $user->id]
+            );
+
+            return "🔗 Abre este enlace en el navegador del equipo donde "
+                . "corre Dayana (caduca en 10 minutos, un solo uso):\n\n"
+                . $link;
+        }
+
+        if ($action === 'desconectar') {
+            return $this->google->revoke($user)
+                ? '🔌 Google Drive desconectado y acceso revocado.'
+                : 'Google Drive no estaba conectado.';
+        }
+
+        if ($action === 'reintentar') {
+            $done = $this->driveStorage->retryPending($user);
+
+            return "📤 Subidas completadas: {$done}.";
+        }
+
+        $status = $this->google->check($user);
+
+        $label = match ($status['status']) {
+            'connected' => '✅ Conectado',
+            'needs_reauth' => '⚠️ Requiere reconectar (/drive conectar)',
+            'revoked' => '🔌 Desconectado',
+            'unreachable' => '⚠️ No pude comprobar la conexión ahora',
+            default => '❌ No conectado (/drive conectar)',
+        };
+
+        return "☁️ GOOGLE DRIVE\n\n{$label}"
+            . ($status['email'] ? "\nCuenta: {$status['email']}" : '')
+            . "\n\n/drive conectar · /drive desconectar · /drive reintentar";
+    }
 
     /**
      * /memoria [área] [texto]: consulta la memoria sin usar IA.
@@ -816,6 +878,9 @@ class TelegramMessageHandler
             . "/memoria - Ver lo que recuerdo\n"
             . "/memoria termsa texto - Buscar por área y texto\n"
             . "/olvidar 12 - Olvidar un recuerdo\n"
+            . "\n☁️ DRIVE\n\n"
+            . "/drive - Estado de Google Drive\n"
+            . "/drive conectar - Vincular tu cuenta\n"
             . "Versión 0.1.0";
     }
 
