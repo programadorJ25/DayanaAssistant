@@ -74,6 +74,70 @@ return [
         ],
     ],
 
+    // Memoria persistente (etapa 2). Todo se guarda en MySQL; no hay
+    // base vectorial ni servicios externos.
+    'memory' => [
+        'enabled' => (bool) env('ASSISTANT_MEMORY_ENABLED', true),
+
+        // Ventana de conversación que se envía a la IA en cada mensaje.
+        'window_messages' => (int) env(
+            'ASSISTANT_MEMORY_WINDOW_MESSAGES',
+            12
+        ),
+        'window_hours' => (int) env(
+            'ASSISTANT_MEMORY_WINDOW_HOURS',
+            24
+        ),
+
+        // Resumen persistente de lo que sale de la ventana.
+        'summary_enabled' => (bool) env(
+            'ASSISTANT_MEMORY_SUMMARY_ENABLED',
+            true
+        ),
+        // Mensajes fuera de la ventana necesarios para resumir
+        // (evita llamar a la IA por cada mensaje).
+        'summary_min_messages' => (int) env(
+            'ASSISTANT_MEMORY_SUMMARY_MIN_MESSAGES',
+            8
+        ),
+        // Texto máximo que se manda a resumir en una sola llamada.
+        'summary_chunk_chars' => (int) env(
+            'ASSISTANT_MEMORY_SUMMARY_CHUNK_CHARS',
+            6000
+        ),
+        'summary_max_chars' => (int) env(
+            'ASSISTANT_MEMORY_SUMMARY_MAX_CHARS',
+            1500
+        ),
+
+        // Tope de tokens (estimados) de TODO el contexto de memoria
+        // que se agrega a cada mensaje: resumen + recuerdos + historial
+        // técnico.
+        'context_max_tokens' => (int) env(
+            'ASSISTANT_MEMORY_CONTEXT_MAX_TOKENS',
+            700
+        ),
+
+        'recall_max_items' => (int) env(
+            'ASSISTANT_MEMORY_RECALL_MAX_ITEMS',
+            8
+        ),
+        'content_max_chars' => (int) env(
+            'ASSISTANT_MEMORY_CONTENT_MAX_CHARS',
+            600
+        ),
+        // Similitud (0 a 1) a partir de la cual dos recuerdos se
+        // consideran casi iguales.
+        'similarity_threshold' => (float) env(
+            'ASSISTANT_MEMORY_SIMILARITY',
+            0.8
+        ),
+        'max_active_per_user' => (int) env(
+            'ASSISTANT_MEMORY_MAX_ACTIVE',
+            2000
+        ),
+    ],
+
     'health' => [
         // Almacén de caché para el estado de las alertas. Debe
         // funcionar sin MySQL (por eso "file" y no "database").
