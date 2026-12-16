@@ -37,11 +37,38 @@ Hace falta un redirect URI **HTTPS** del dominio del VPS agregado en Google
 Cloud, `GOOGLE_REDIRECT_URI` con ese valor, y `APP_URL` correcto. No se ha
 configurado ni desplegado nada.
 
-## Estructura en Drive
+## Estructura en Drive (jerarquía)
 
-`Dayana Assistant / <Área> / <Proyecto o General> / <categoría>`
-Categorías: gastos, bitacoras, evidencias, reportes, fotografias, documentos.
-Las carpetas se crean una sola vez (búsqueda previa, caché local y candado).
+```
+Dayana Assistant /
+  <Área> /
+    Gastos / <Año> / <NN - Mes> / <Viaje> / Comprobantes | Reportes
+    Servicios / <Cliente> / <Visita u orden de trabajo> / Fotografías | Reportes
+    Documentos generales
+  Pruebas
+```
+
+Se describe con `App\Support\DriveDestination`:
+
+```php
+DriveDestination::expense('termsa', '2026-03-14', 'Viaje a Hermosillo', 'Comprobantes');
+DriveDestination::service('termsa', 'Cliente Norte', 'OT-0042', 'Fotografías');
+DriveDestination::general('termsa');
+DriveDestination::test();            // fuera de cualquier área
+```
+
+Las carpetas se crean **bajo demanda**, una sola vez: búsqueda previa en Drive
+(se adopta una existente), caché local de ids (`drive_folders`) y candado
+contra duplicados concurrentes. Los nombres se limpian (sin `/`, `\` ni
+caracteres de control). Sin `destination`, `store()` usa la ruta anterior
+(`Área / Proyecto|General / categoría`).
+
+### Nombres de archivo
+
+En Drive: `2026-03-14_comprobantes_ticket-gasolina_a1b2c3.png`
+(fecha, subcarpeta, nombre original legible y 6 caracteres del SHA-256).
+El nombre original se conserva en MySQL (`drive_files.original_name`), junto
+con `drive_name`, `drive_path` (ruta), `sha256`, `size_bytes` y `mime_type`.
 
 ## Uso desde código
 
@@ -67,6 +94,13 @@ $file = app(DriveStorageService::class)->store($user, [
 - El temporal se borra **únicamente** tras guardar el registro como
   `uploaded`. Si algo falla, queda y se reintenta con `/drive reintentar` o
   `php artisan drive:retry-pending`.
+
+## Verificación de integridad
+
+`php artisan drive:local upload` sube una imagen PNG real (480x270, o la que
+indiques con `--file=ruta.jpg`) y compara, antes de subir y después de
+descargar desde Drive: tamaño, MIME, MD5 y SHA-256. Opciones: `--kind=test`
+(por defecto), `expense`, `service` o `general`; `--workspace=`; `--new`.
 
 ## Variables
 

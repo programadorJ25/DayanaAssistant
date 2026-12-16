@@ -14,6 +14,7 @@ use App\Services\DriveStorageService;
 use App\Services\GoogleDriveService;
 use App\Services\GoogleOAuthService;
 use App\Services\TelegramMessageHandler;
+use App\Support\DriveDestination;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
@@ -942,5 +943,193 @@ class GoogleDriveTest extends TestCase
             && str_contains($r['text'], 'Conectado')
             && !str_contains($r['text'], 'ya29')
             && !str_contains($r['text'], '1//'));
+    }
+
+    // ---------------- jerarquía de carpetas ----------------
+
+    protected function folderNames(): array
+    {
+        return array_column($this->folders, 'name');
+    }
+
+    public function test_an_expense_receipt_goes_into_year_month_trip_folders(): void
+    {
+        $this->fakeGoogle();
+        $this->connect();
+
+        $record = $this->store([
+            'destination' => DriveDestination::expense(
+                'termsa', '2026-03-14', 'Viaje a Hermosillo', 'Comprobantes'
+            ),
+            'name' => 'ticket gasolina.png',
+        ]);
+
+        $this->assertSame(
+            ['Dayana Assistant', 'TERMSA', 'Gastos', '2026', '03 - Marzo',
+                'Viaje a Hermosillo', 'Comprobantes'],
+            $this->folderNames()
+        );
+
+        $this->assertSame('gastos', $record->category);
+        $this->assertSame($this->folderNames(), $record->drive_path);
+
+        // Nombre identificable en Drive; el original queda en MySQL.
+        $this->assertSame('ticket gasolina.png', $record->original_name);
+        $this->assertMatchesRegularExpression(
+            '/^2026-03-14_comprobantes_ticket-gasolina_[0-9a-f]{6}\.png$/',
+            $record->drive_name
+        );
+        $this->assertSame($record->drive_name, $this->remoteFiles[0]['name']);
+    }
+
+    public function test_folders_are_reused_across_files_of_the_same_trip(): void
+    {
+        $this->fakeGoogle();
+        $this->connect();
+
+        $trip = fn(string $leaf) => DriveDestination::expense(
+            'termsa', '2026-03-14', 'Viaje a Hermosillo', $leaf
+        );
+
+        $this->store(['destination' => $trip('Comprobantes')]);
+        $this->assertCount(7, $this->folders);
+
+        // Otro archivo, mismo viaje y subcarpeta: no crea carpetas.
+        $this->store([
+            'destination' => $trip('Comprobantes'),
+            'contents' => $this->pdf('segundo'),
+            'name' => 'hotel.pdf',
+        ]);
+        $this->assertCount(7, $this->folders);
+
+        // La otra subcarpeta solo agrega "Reportes".
+        $this->store([
+            'destination' => $trip('Reportes'),
+            'contents' => $this->pdf('tercero'),
+            'name' => 'resumen.pdf',
+        ]);
+        $this->assertCount(8, $this->folders);
+        $this->assertSame('Reportes', $this->folderNames()[7]);
+
+        // Un viaje distinto reutiliza Gastos / 2026 / 03 - Marzo.
+        $this->store([
+            'destination' => DriveDestination::expense('termsa', '2026-03-20', 'Viaje a Cananea'),
+            'contents' => $this->pdf('cuarto'),
+            'name' => 'peaje.pdf',
+        ]);
+        $this->assertCount(10, $this->folders);
+
+        $this->assertSame(10, DriveFolder::count());
+        $this->assertSame(4, DriveFile::count());
+    }
+
+    public function test_a_service_photo_goes_into_client_and_visit_folders(): void
+    {
+        $this->fakeGoogle();
+        $this->connect();
+
+        $record = $this->store([
+            'destination' => DriveDestination::service(
+                'termsa', 'Cliente Norte', 'OT-0042', 'fotografias'
+            ),
+            'name' => 'bomba 1.png',
+        ]);
+
+        $this->assertSame(
+            ['Dayana Assistant', 'TERMSA', 'Servicios', 'Cliente Norte',
+                'OT-0042', 'Fotografías'],
+            $this->folderNames()
+        );
+        $this->assertSame('servicios', $record->category);
+    }
+
+    public function test_general_documents_and_tests_have_their_own_folders(): void
+    {
+        $this->fakeGoogle();
+        $this->connect();
+
+        $general = $this->store(['destination' => DriveDestination::general('termsa')]);
+
+        $this->assertSame(
+            ['Dayana Assistant', 'TERMSA', 'Documentos generales'],
+            $this->folderNames()
+        );
+        $this->assertSame($termsaId = $general->workspace_id, Workspace::where('slug', 'termsa')->value('id'));
+
+        $this->folders = [];
+        $test = $this->store([
+            'destination' => DriveDestination::test(),
+            'contents' => $this->pdf('prueba'),
+            'name' => 'prueba.pdf',
+        ]);
+
+        $this->assertNull($test->workspace_id);
+        $this->assertSame(['Dayana Assistant', 'Pruebas'], $test->drive_path);
+        $this->assertNotSame($termsaId, $test->workspace_id);
+    }
+
+    public function test_the_same_file_in_two_destinations_is_two_files(): void
+    {
+        $this->fakeGoogle();
+        $this->connect();
+
+        $a = $this->store(['destination' => DriveDestination::general('termsa')]);
+        $b = $this->store(['destination' => DriveDestination::test()]);
+        $again = $this->store(['destination' => DriveDestination::test()]);
+
+        $this->assertNotSame($a->id, $b->id);
+        $this->assertSame($b->id, $again->id);
+        $this->assertSame(2, $this->uploads());
+    }
+
+    public function test_a_destination_in_an_unauthorized_workspace_is_rejected(): void
+    {
+        $this->assertRejected([
+            'destination' => DriveDestination::general('jh'),
+        ], 'Área no válida');
+    }
+
+    public function test_a_retry_after_a_failed_confirmation_reuses_the_same_file_id(): void
+    {
+        $this->fakeGoogle();
+        $this->connect();
+
+        // Drive recibe el archivo, pero el registro no se puede confirmar.
+        DriveFile::updating(function (DriveFile $file) {
+            if ($file->status === DriveFile::UPLOADED) {
+                throw new \RuntimeException('falla de base de datos');
+            }
+        });
+
+        try {
+            $this->store(['destination' => DriveDestination::test()]);
+            $this->fail('Debió fallar.');
+        } catch (\RuntimeException $e) {
+            // esperado
+        }
+
+        DriveFile::flushEventListeners();
+
+        $this->assertCount(1, $this->remoteFiles);
+        $remoteId = $this->remoteFiles[0]['id'];
+
+        $record = DriveFile::firstOrFail();
+        $this->assertSame('failed', $record->status);
+        $this->assertNull($record->drive_file_id);
+
+        // El reintento encuentra el archivo existente: mismo file_id, sin duplicar.
+        $this->assertSame(1, app(DriveStorageService::class)->retryPending($this->user));
+
+        $record->refresh();
+        $this->assertSame('uploaded', $record->status);
+        $this->assertSame($remoteId, $record->drive_file_id);
+        $this->assertCount(1, $this->remoteFiles);
+        $this->assertNull($record->temp_path);
+        $this->assertSame([], Storage::disk('drive_temp')->allFiles());
+
+        // Y una llamada posterior a store() devuelve el mismo file_id.
+        $again = $this->store(['destination' => DriveDestination::test()]);
+        $this->assertSame($remoteId, $again->drive_file_id);
+        $this->assertSame(1, $this->uploads());
     }
 }

@@ -88,67 +88,168 @@ class DriveLocalCommandTest extends TestCase
             ->assertExitCode(0);
     }
 
-    public function test_upload_is_idempotent_and_cleans_temp_files(): void
+    /** @var array<int,array{id:string,key:string,name:string,contents:string}> */
+    protected array $remote = [];
+
+    protected bool $corruptDownload = false;
+
+    protected function fakeDrive(): void
     {
-        $this->connectedUser();
+        $this->remote = [];
 
-        $folders = [];
-        $files = [];
-
-        Http::fake(function (Request $request) use (&$folders, &$files) {
+        Http::fake(function (Request $request) {
             $url = $request->url();
 
+            // Subida
             if (str_contains($url, '/upload/drive/v3/files')) {
-                preg_match('/"dayana_key":"([^"]+)"/', $request->body(), $k);
-                $files[] = ['id' => 'file-' . (count($files) + 1), 'key' => $k[1]];
+                $body = $request->body();
 
-                return Http::response([
-                    'id' => end($files)['id'],
-                    'name' => 'dayana-prueba-local.png',
-                    'parents' => ['folder-1'],
-                    'webViewLink' => 'https://drive.google.com/file/d/x/view',
-                ], 200);
+                preg_match('/"dayana_key":"([^"]+)"/', $body, $k);
+                preg_match('/"name":"([^"]+)"/', $body, $n);
+                preg_match(
+                    '/Content-Type: image\/png\r\n\r\n(.*)\r\n--dayana_[0-9a-f]+--$/s',
+                    $body,
+                    $c
+                );
+
+                $file = [
+                    'id' => 'file-' . (count($this->remote) + 1),
+                    'key' => $k[1],
+                    'name' => $n[1],
+                    'contents' => $c[1] ?? '',
+                ];
+                $this->remote[] = $file;
+
+                return Http::response($this->json($file), 200);
             }
 
+            // Un archivo: descarga o metadatos
+            if (preg_match('#/drive/v3/files/([^/?]+)#', $url, $m)) {
+                $file = collect($this->remote)->firstWhere('id', $m[1]);
+
+                if (!$file) {
+                    return Http::response([], 404);
+                }
+
+                if (str_contains($url, 'alt=media')) {
+                    $bytes = $this->corruptDownload
+                        ? substr($file['contents'], 0, -5) . 'XXXXX'
+                        : $file['contents'];
+
+                    return Http::response($bytes, 200);
+                }
+
+                return Http::response($this->json($file), 200);
+            }
+
+            // Búsquedas y creación de carpetas
             if ($request->method() === 'GET') {
                 parse_str(parse_url($url, PHP_URL_QUERY) ?? '', $q);
 
                 if (str_contains($q['q'] ?? '', 'dayana_key')) {
                     preg_match("/value='([^']+)'/", $q['q'], $k);
+                    $found = collect($this->remote)->firstWhere('key', $k[1]);
 
-                    foreach ($files as $f) {
-                        if ($f['key'] === $k[1]) {
-                            return Http::response(['files' => [[
-                                'id' => $f['id'],
-                                'name' => 'dayana-prueba-local.png',
-                                'parents' => ['folder-1'],
-                                'webViewLink' => 'https://drive.google.com/file/d/x/view',
-                            ]]], 200);
-                        }
-                    }
+                    return Http::response(
+                        ['files' => $found ? [$this->json($found)] : []],
+                        200
+                    );
                 }
 
                 return Http::response(['files' => []], 200);
             }
 
-            $folders[] = 1;
-
-            return Http::response(['id' => 'folder-1'], 200);
+            return Http::response(['id' => 'folder-' . md5($request->body())], 200);
         });
+    }
+
+    protected function json(array $file): array
+    {
+        return [
+            'id' => $file['id'],
+            'name' => $file['name'],
+            'parents' => ['folder-1'],
+            'webViewLink' => 'https://drive.google.com/file/d/' . $file['id'] . '/view',
+            'size' => (string) strlen($file['contents']),
+            'mimeType' => 'image/png',
+            'md5Checksum' => md5($file['contents']),
+        ];
+    }
+
+    public function test_upload_sends_a_real_image_and_verifies_integrity(): void
+    {
+        $this->connectedUser();
+        $this->fakeDrive();
 
         $this->artisan('drive:local', ['action' => 'upload'])
+            ->expectsOutputToContain('[OK]    SHA-256 descargado = SHA-256 local')
+            ->expectsOutputToContain('[OK]    Tamaño descargado = tamaño local')
+            ->expectsOutputToContain('[OK]    MD5 en Drive = MD5 local')
             ->expectsOutputToContain('[OK]    Segunda llamada NO duplicó (mismo file_id)')
             ->expectsOutputToContain('[OK]    Temporales eliminados')
             ->assertExitCode(0);
 
-        $this->assertCount(1, $files);
+        $this->assertCount(1, $this->remote);
         $this->assertSame(1, DriveFile::count());
         $this->assertSame([], Storage::disk('drive_temp')->allFiles());
 
-        // Correrlo otra vez tampoco duplica.
+        // Lo que llegó a Drive es una imagen decodificable, no un punto.
+        $bytes = $this->remote[0]['contents'];
+        $dims = getimagesizefromstring($bytes);
+
+        $this->assertSame('image/png', $dims['mime']);
+        $this->assertGreaterThanOrEqual(400, $dims[0]);
+        $this->assertGreaterThanOrEqual(200, $dims[1]);
+        $this->assertSame(DriveFile::first()->sha256, hash('sha256', $bytes));
+
+        // Ruta de pruebas y nombre identificable.
+        $record = DriveFile::first();
+        $this->assertSame(['Dayana Assistant', 'Pruebas'], $record->drive_path);
+        $this->assertSame('dayana-prueba-local.png', $record->original_name);
+        $this->assertMatchesRegularExpression(
+            '/^\d{4}-\d{2}-\d{2}_pruebas_dayana-prueba-local_[0-9a-f]{6}\.png$/',
+            $record->drive_name
+        );
+
+        // Repetir no duplica y conserva el mismo file_id.
+        $fileId = $record->drive_file_id;
+
         $this->artisan('drive:local', ['action' => 'upload'])->assertExitCode(0);
 
-        $this->assertCount(1, $files);
+        $this->assertCount(1, $this->remote);
         $this->assertSame(1, DriveFile::count());
+        $this->assertSame($fileId, DriveFile::first()->drive_file_id);
+    }
+
+    public function test_a_corrupted_download_is_reported_as_a_failure(): void
+    {
+        $this->connectedUser();
+        $this->fakeDrive();
+        $this->corruptDownload = true;
+
+        $this->artisan('drive:local', ['action' => 'upload'])
+            ->expectsOutputToContain('[FALLA] SHA-256 descargado = SHA-256 local')
+            ->assertExitCode(1);
+    }
+
+    public function test_upload_accepts_a_real_file_from_disk(): void
+    {
+        $this->connectedUser();
+        $this->fakeDrive();
+
+        $path = sys_get_temp_dir() . '/dayana-real-' . uniqid() . '.png';
+        $bytes = \App\Support\SampleImage::png(200, 100);
+        file_put_contents($path, $bytes);
+
+        try {
+            $this->artisan('drive:local', ['action' => 'upload', '--file' => $path])
+                ->expectsOutputToContain('[OK]    SHA-256 descargado = SHA-256 local')
+                ->assertExitCode(0);
+        } finally {
+            @unlink($path);
+        }
+
+        $this->assertSame(hash('sha256', $bytes), DriveFile::firstOrFail()->sha256);
+        $this->assertSame(basename($path), DriveFile::first()->original_name);
     }
 }
