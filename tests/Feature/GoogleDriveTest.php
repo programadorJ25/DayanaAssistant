@@ -202,15 +202,19 @@ class GoogleDriveTest extends TestCase
 
         $step = array_shift($this->uploadScript);
 
+        // El primer bloque multipart es el JSON de metadatos.
         $body = $request->body();
-        preg_match('/"name":"((?:[^"\\\\]|\\\\.)*)"/u', $body, $n);
-        preg_match('/"parents":\["([^"]+)"\]/', $body, $p);
-        preg_match('/"dayana_key":"([^"]+)"/', $body, $k);
+        preg_match('/\r\n\r\n(\{.*?\})\r\n--dayana_/s', $body, $m);
+        $meta = json_decode($m[1] ?? '{}', true) ?: [];
+
+        $n = [1 => $meta['name'] ?? ''];
+        $p = [1 => $meta['parents'][0] ?? ''];
+        $k = [1 => $meta['appProperties']['dayana_key'] ?? ''];
 
         $create = function () use ($n, $p, $k) {
             $file = [
                 'id' => 'file-' . (++$this->fileSeq),
-                'name' => json_decode('"' . ($n[1] ?? '') . '"'),
+                'name' => $n[1],
                 'parent' => $p[1] ?? '',
                 'key' => $k[1] ?? '',
             ];
