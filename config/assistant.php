@@ -231,4 +231,37 @@ return [
         'notify_on_share' => (bool) env('ASSISTANT_DRIVE_NOTIFY_SHARE', false),
     ],
 
+
+    // Gastos (etapa 3B): comprobantes por Telegram, OCR con IA y confirmación.
+    'expenses' => [
+        'enabled' => (bool) env('ASSISTANT_EXPENSES_ENABLED', true),
+        'ocr_enabled' => (bool) env('ASSISTANT_EXPENSES_OCR_ENABLED', true),
+
+        // Área por defecto si no se ha elegido con /gastoarea.
+        'default_workspace' => env('ASSISTANT_EXPENSES_DEFAULT_WORKSPACE', 'personal'),
+        'no_trip_folder' => 'Sin viaje',
+
+        // Moneda que se propone si el ticket solo muestra "$" (el usuario la ve y puede corregirla).
+        'default_currency' => env('ASSISTANT_EXPENSES_DEFAULT_CURRENCY', 'MXN'),
+        'currencies' => ['MXN', 'USD', 'EUR', 'CAD', 'GBP'],
+
+        'categories' => [
+            'combustible', 'alimentos', 'hospedaje', 'transporte', 'casetas',
+            'material', 'herramienta', 'servicios', 'papeleria', 'otros',
+        ],
+
+        // Tamaño máximo de imagen/PDF que se envía a la IA (MB).
+        'ocr_max_mb' => (int) env('ASSISTANT_EXPENSES_OCR_MAX_MB', 15),
+
+        // Estimación CONSERVADORA de tokens de entrada cuando OpenAI no puede
+        // contarlos (no se usa el tamaño en base64).
+        'image_token_estimate' => (int) env('ASSISTANT_EXPENSES_IMAGE_TOKENS', 2500),
+        'pdf_token_estimate' => (int) env('ASSISTANT_EXPENSES_PDF_TOKENS', 6000),
+
+        // Avisos (no bloqueos) al confirmar.
+        'future_days_warn' => 1,
+        'past_days_warn' => 400,
+        'max_amount' => '9999999.99',
+    ],
+
 ];

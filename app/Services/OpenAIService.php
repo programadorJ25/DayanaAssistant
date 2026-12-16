@@ -17,7 +17,8 @@ class OpenAIService
     public function respond(
         array $input,
         string $instructions,
-        array $tools = []
+        array $tools = [],
+        array $options = []
     ): array {
         $apiKey = config('services.openai.api_key');
 
@@ -51,7 +52,9 @@ class OpenAIService
 
         if (!empty($tools)) {
             $payload['tools'] = $tools;
-            $payload['tool_choice'] = 'auto';
+            // Por defecto el modelo decide; una extracción estructurada
+            // puede forzar una función concreta.
+            $payload['tool_choice'] = $options['tool_choice'] ?? 'auto';
             $payload['parallel_tool_calls'] = false;
         }
 
@@ -182,13 +185,55 @@ class OpenAIService
             // utilizar una estimación conservadora.
         }
 
-        // Solo para las peticiones de texto actuales.
-        // No utilizar esta estimación para audio o imágenes.
+        // Sin conteo exacto: estimación conservadora. Los datos binarios
+        // (imágenes/PDF en base64) NO cuentan por su tamaño en texto; se
+        // reemplazan por una estimación fija configurable.
+        $images = 0;
+        $files = 0;
+
+        $stripped = $this->stripBinary($countPayload, $images, $files);
+
         return strlen(json_encode(
-            $countPayload,
+            $stripped,
             JSON_UNESCAPED_UNICODE
                 | JSON_THROW_ON_ERROR
-        )) + 512;
+        )) + 512
+            + $images * (int) config('assistant.expenses.image_token_estimate', 2500)
+            + $files * (int) config('assistant.expenses.pdf_token_estimate', 6000);
+    }
+
+    /**
+     * Quita imágenes y archivos incrustados y cuenta cuántos había.
+     */
+    protected function stripBinary(array $payload, int &$images, int &$files): array
+    {
+        foreach ($payload as $key => $value) {
+            if (!is_array($value)) {
+                continue;
+            }
+
+            $type = $value['type'] ?? null;
+
+            if ($type === 'input_image') {
+                $images++;
+                $value['image_url'] = '';
+                $payload[$key] = $value;
+
+                continue;
+            }
+
+            if ($type === 'input_file') {
+                $files++;
+                $value['file_data'] = '';
+                $payload[$key] = $value;
+
+                continue;
+            }
+
+            $payload[$key] = $this->stripBinary($value, $images, $files);
+        }
+
+        return $payload;
     }
 
     public function extractText(array $response): string
