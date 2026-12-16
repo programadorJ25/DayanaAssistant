@@ -286,6 +286,34 @@ class GoogleDriveService
     }
 
     /**
+     * Mueve (y opcionalmente renombra) un archivo de la aplicación.
+     * El id del archivo no cambia. Es idempotente: repetirlo no duplica.
+     *
+     * @return array<string,mixed>
+     */
+    public function moveFile(
+        User $user,
+        string $fileId,
+        string $fromFolderId,
+        string $toFolderId,
+        ?string $newName = null
+    ): array {
+        $response = $this->send($user, 'PATCH',
+            self::FILES_URL . '/' . rawurlencode($fileId),
+            [
+                'query' => [
+                    'addParents' => $toFolderId,
+                    'removeParents' => $fromFolderId,
+                    'fields' => self::FILE_FIELDS,
+                ],
+                'json' => $newName !== null ? ['name' => $newName] : (object) [],
+            ]
+        );
+
+        return (array) $response->json();
+    }
+
+    /**
      * Metadatos que Drive tiene del archivo (tamaño, MIME, MD5).
      *
      * @return array<string,mixed>
@@ -458,6 +486,10 @@ class GoogleDriveService
                     $url . ($query ? '?' . http_build_query($query) : ''),
                     $options['json'] ?? []
                 ),
+            'PATCH' => $client->patch(
+                $url . ($query ? '?' . http_build_query($query) : ''),
+                $options['json'] ?? []
+            ),
             default => throw new InvalidArgumentException('Método no soportado.'),
         };
     }

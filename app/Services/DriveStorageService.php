@@ -137,6 +137,89 @@ class DriveStorageService
     }
 
     /**
+     * Registro de una subida por la clave de idempotencia que se dio a store().
+     */
+    public function recordFor(User $user, string $givenKey): ?DriveFile
+    {
+        return DriveFile::where('user_id', $user->id)
+            ->where('idempotency_key', $this->idempotencyKey($givenKey, '', null, null, ''))
+            ->first();
+    }
+
+    /**
+     * Cambia el destino de un archivo ya recibido (p. ej. cuando la fecha o
+     * el viaje del gasto se corrigen). Si aún no se subió, solo cambia el
+     * destino previsto; si ya está en Drive, lo mueve y renombra conservando
+     * el mismo file_id.
+     */
+    public function relocate(User $user, DriveFile $record, DriveDestination $destination): DriveFile
+    {
+        $workspace = $destination->workspace
+            ? $this->tasks->getWorkspace($user, $destination->workspace)
+            : null;
+
+        $segments = $this->destinationSegments($destination, $workspace);
+
+        $newName = $this->driveName(
+            $record->original_name,
+            $destination->leafName(),
+            $record->sha256,
+            $this->resolveDate($user, [], $destination)
+        );
+
+        if (($record->drive_path ?? []) === $segments && $record->drive_name === $newName) {
+            return $record;
+        }
+
+        if ($record->status !== DriveFile::UPLOADED) {
+            $record->update([
+                'drive_path' => $segments,
+                'drive_name' => $newName,
+                'workspace_id' => $workspace?->id,
+                'category' => $destination->category,
+            ]);
+
+            return $record->fresh();
+        }
+
+        $folderId = $this->drive->ensureFolderPath($user, $segments);
+
+        $this->drive->moveFile(
+            $user,
+            $record->drive_file_id,
+            (string) $record->drive_folder_id,
+            $folderId,
+            $newName
+        );
+
+        $record->update([
+            'drive_folder_id' => $folderId,
+            'drive_path' => $segments,
+            'drive_name' => $newName,
+            'workspace_id' => $workspace?->id,
+            'category' => $destination->category,
+        ]);
+
+        return $record->fresh();
+    }
+
+    /**
+     * Contenido del comprobante: el temporal si aún existe; si no, Drive.
+     */
+    public function contents(User $user, DriveFile $record): string
+    {
+        if ($record->temp_path && $this->disk()->exists($record->temp_path)) {
+            return (string) $this->disk()->get($record->temp_path);
+        }
+
+        if ($record->drive_file_id) {
+            return $this->drive->downloadFile($user, $record->drive_file_id);
+        }
+
+        throw new RuntimeException('El comprobante no está disponible.');
+    }
+
+    /**
      * Reintenta las subidas que quedaron pendientes o fallidas
      * (con su temporal intacto). Devuelve cuántas se completaron.
      */

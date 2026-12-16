@@ -60,6 +60,10 @@ return new class extends Migration
             // Idempotencia y duplicados.
             $table->unsignedBigInteger('source_update_id')->nullable();
             $table->string('telegram_file_unique_id', 100)->nullable();
+            // Permite reintentar la descarga si Drive o la red fallaron.
+            $table->string('telegram_file_id', 255)->nullable();
+            $table->string('receipt_name', 200)->nullable();
+            $table->string('receipt_mime', 100)->nullable();
             $table->char('receipt_sha256', 64)->nullable();
 
             // Resultado estructurado y saneado de la lectura (sin texto crudo).

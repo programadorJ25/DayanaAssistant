@@ -35,10 +35,17 @@ class TelegramUpdateService
             return null;
         }
 
-        $message = $update['message'] ?? null;
+        // Los botones en línea llegan como callback_query; se aceptan con
+        // las mismas reglas (chat privado y usuario autorizado).
+        $message = $update['message']
+            ?? ($update['callback_query']['message'] ?? null);
 
         if (!$message) {
             return null;
+        }
+
+        if (isset($update['callback_query'])) {
+            $message['from'] = $update['callback_query']['from'] ?? null;
         }
 
         $userId = $message['from']['id'] ?? null;

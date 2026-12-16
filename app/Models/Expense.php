@@ -28,7 +28,8 @@ class Expense extends Model
         'total_amount', 'subtotal_amount', 'tax_amount',
         'currency', 'currency_source',
         'payment_method', 'payment_last4',
-        'source_update_id', 'telegram_file_unique_id', 'receipt_sha256',
+        'source_update_id', 'telegram_file_unique_id', 'telegram_file_id',
+        'receipt_name', 'receipt_mime', 'receipt_sha256',
         'extraction', 'ocr_attempts', 'ocr_error',
         'confirmed_at', 'verified_at',
     ];

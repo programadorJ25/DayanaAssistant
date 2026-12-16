@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Exceptions\AiBudgetExceededException;
 use App\Models\User;
 use App\Models\Task;
 use App\Models\Project;
@@ -19,11 +20,18 @@ class TelegramMessageHandler
         protected FieldService $field,
         protected MemoryService $memory,
         protected GoogleOAuthService $google,
-        protected DriveStorageService $driveStorage
+        protected DriveStorageService $driveStorage,
+        protected ExpenseService $expenses
     ) {}
 
     public function handle(array $update): void
     {
+        if (isset($update['callback_query'])) {
+            $this->handleCallback($update);
+
+            return;
+        }
+
         $message = $update['message'] ?? null;
 
         if (!$message) {
@@ -42,6 +50,13 @@ class TelegramMessageHandler
             (string) $userId !== (string) $chatId ||
             !$this->telegram->isAuthorized($userId)
         ) {
+            return;
+        }
+
+        // Comprobantes: fotografía o documento (solo usuarios autorizados).
+        if (!empty($message['photo']) || !empty($message['document'])) {
+            $this->handleReceipt($message, (int) ($update['update_id'] ?? 0), $chatId, $userId);
+
             return;
         }
 
@@ -140,6 +155,33 @@ class TelegramMessageHandler
                     $arguments
                 ),
 
+                '/gasto' => $this->expenseCommand(
+                    $user,
+                    $arguments,
+                    (int) $update['update_id'],
+                    $chatId
+                ),
+
+                '/gastos' => $this->expenses->listExpenses($user, $arguments),
+
+                '/confirmar' => $this->expenseAction(
+                    $chatId, $this->expenses->confirm($user, $this->parseExpenseId($arguments))
+                ),
+
+                '/descartar' => $this->expenseAction(
+                    $chatId, $this->expenses->discard($user, $this->parseExpenseId($arguments))
+                ),
+
+                '/comprobado' => $this->expenseAction(
+                    $chatId, $this->expenses->markVerified($user, $this->parseExpenseId($arguments))
+                ),
+
+                '/corregir' => $this->correctExpense($user, $chatId, $arguments),
+
+                '/viaje' => $this->expenses->setTrip($user, $arguments),
+
+                '/gastoarea' => $this->expenses->setWorkspace($user, $arguments),
+
                 '/memoria' => $this->listMemories(
                     $user,
                     $arguments
@@ -164,7 +206,10 @@ class TelegramMessageHandler
             $response = '⚠️ Tu usuario no está configurado.';
         }
 
-        $this->sendResponse($chatId, $response);
+        // Las acciones de gastos ya enviaron su respuesta (con botones).
+        if ($response !== '') {
+            $this->sendResponse($chatId, $response);
+        }
     }
 
 
@@ -451,6 +496,160 @@ class TelegramMessageHandler
     /**
      * Enviar respuestas largas en varios mensajes.
      */
+    /**
+     * Foto o documento recibido: se guarda como comprobante de gasto.
+     */
+    protected function handleReceipt(
+        array $message,
+        int $updateId,
+        int|string $chatId,
+        int|string $userId
+    ): void {
+        try {
+            $user = $this->tasks->getUser($userId);
+            $result = $this->expenses->receiveFile($user, $message, $updateId);
+        } catch (InvalidArgumentException $e) {
+            $this->sendResponse($chatId, '⚠️ ' . $e->getMessage());
+
+            return;
+        } catch (ModelNotFoundException $e) {
+            $this->sendResponse($chatId, '⚠️ Tu usuario no está configurado.');
+
+            return;
+        } catch (AiBudgetExceededException $e) {
+            $this->sendResponse($chatId, '⚠️ ' . $e->getMessage());
+
+            return;
+        }
+
+        $this->sendExpenseResult($chatId, $result);
+    }
+
+    /**
+     * Pulsación de un botón en línea (confirmar, descartar, comprobado…).
+     */
+    protected function handleCallback(array $update): void
+    {
+        $cb = $update['callback_query'];
+        $chatId = $cb['message']['chat']['id'] ?? null;
+        $chatType = $cb['message']['chat']['type'] ?? null;
+        $userId = $cb['from']['id'] ?? null;
+        $callbackId = (string) ($cb['id'] ?? '');
+        $messageId = $cb['message']['message_id'] ?? null;
+
+        if (
+            $userId === null ||
+            $chatId === null ||
+            $chatType !== 'private' ||
+            (string) $userId !== (string) $chatId ||
+            !$this->telegram->isAuthorized($userId)
+        ) {
+            return;
+        }
+
+        try {
+            $user = $this->tasks->getUser($userId);
+            $result = $this->expenses->handleCallback($user, (string) ($cb['data'] ?? ''));
+        } catch (InvalidArgumentException $e) {
+            $result = ['text' => '⚠️ ' . $e->getMessage(), 'buttons' => null, 'remove_keyboard' => false];
+        } catch (ModelNotFoundException $e) {
+            $result = ['text' => '⚠️ Tu usuario no está configurado.', 'buttons' => null, 'remove_keyboard' => false];
+        }
+
+        // Responder al botón y quitar los botones ya usados: si algo falla
+        // aquí, la acción ya quedó registrada.
+        try {
+            if ($callbackId !== '') {
+                $this->telegram->answerCallbackQuery($callbackId);
+            }
+
+            if (!empty($result['remove_keyboard']) && $messageId) {
+                $this->telegram->removeInlineKeyboard($chatId, (int) $messageId);
+            }
+        } catch (\Throwable $e) {
+            // Mensaje antiguo o ya editado: no es un error.
+        }
+
+        $this->sendExpenseResult($chatId, $result);
+    }
+
+    protected function sendExpenseResult(int|string $chatId, array $result): void
+    {
+        $options = !empty($result['buttons'])
+            ? ['reply_markup' => $result['buttons']]
+            : [];
+
+        $this->telegram->sendMessage($chatId, mb_substr($result['text'], 0, 3900), $options);
+    }
+
+    /**
+     * Envía el resultado con botones y devuelve null (ya se respondió).
+     */
+    protected function expenseAction(int|string $chatId, array $result): string
+    {
+        $this->sendExpenseResult($chatId, $result);
+
+        return '';
+    }
+
+    protected function correctExpense(User $user, int|string $chatId, string $arguments): string
+    {
+        $parts = preg_split('/\s+/', trim($arguments), 2);
+
+        if (($parts[0] ?? '') === '') {
+            return "✏️ Utiliza /corregir 12 total 350.50\n"
+                . 'Campos: total, moneda, fecha, comercio, concepto, categoria, '
+                . 'folio, pago, tarjeta, viaje, area, proyecto.';
+        }
+
+        $id = $this->parseExpenseId($parts[0]);
+
+        return $this->expenseAction(
+            $chatId,
+            $this->expenses->correct($user, $id, $parts[1] ?? '')
+        );
+    }
+
+    protected function parseExpenseId(string $arguments): int
+    {
+        $first = preg_split('/\s+/', trim($arguments))[0] ?? '';
+        $first = ltrim($first, '#');
+
+        if (!ctype_digit($first) || $first === '' || strlen($first) > 12) {
+            throw new InvalidArgumentException('Indica el número de gasto, por ejemplo /confirmar 12.');
+        }
+
+        return (int) $first;
+    }
+
+    /**
+     * /gasto [importe concepto] | ver N | reintentar [N]
+     */
+    protected function expenseCommand(
+        User $user,
+        string $arguments,
+        int $updateId,
+        int|string $chatId
+    ): string {
+        $parts = preg_split('/\s+/', trim($arguments), 2);
+        $sub = mb_strtolower($parts[0] ?? '');
+
+        if ($sub === 'ver') {
+            return $this->expenseAction($chatId, $this->expenses->show($user, $this->parseExpenseId($parts[1] ?? '')));
+        }
+
+        if ($sub === 'reintentar') {
+            $id = isset($parts[1]) && trim($parts[1]) !== '' ? $this->parseExpenseId($parts[1]) : null;
+
+            return $this->expenseAction($chatId, $this->expenses->retry($user, $id));
+        }
+
+        return $this->expenseAction(
+            $chatId,
+            $this->expenses->createManual($user, trim($arguments), $updateId)
+        );
+    }
+
     protected function sendResponse(
         int|string $chatId,
         string $response
@@ -881,6 +1080,20 @@ class TelegramMessageHandler
             . "\n☁️ DRIVE\n\n"
             . "/drive - Estado de Google Drive\n"
             . "/drive conectar - Vincular tu cuenta\n"
+            . "\n💸 GASTOS\n\n"
+            . "Envía la foto o el PDF de un ticket para registrarlo.\n"
+            . "/gasto 350 gasolina - Gasto sin comprobante\n"
+            . "/gastos hoy|ayer|semana|mes - Consultar\n"
+            . "/gastos viaje Nombre - Gastos de un viaje\n"
+            . "/gastos pendientes - Por confirmar\n"
+            . "/gastos porcomprobar - Por comprobar\n"
+            . "/confirmar 12 - Confirmar gasto\n"
+            . "/corregir 12 total 350.50 - Corregir datos\n"
+            . "/descartar 12 - Descartar gasto\n"
+            . "/comprobado 12 - Marcar como comprobado\n"
+            . "/gasto reintentar - Reintentar comprobantes\n"
+            . "/viaje Nombre - Viaje activo (ninguno para terminar)\n"
+            . "/gastoarea termsa - Área de los gastos\n"
             . "Versión 0.1.0";
     }
 
