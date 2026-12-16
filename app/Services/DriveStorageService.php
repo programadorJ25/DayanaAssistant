@@ -8,6 +8,8 @@ use App\Models\DriveFile;
 use App\Models\Project;
 use App\Models\User;
 use App\Models\Workspace;
+use App\Support\DriveDestination;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
@@ -20,7 +22,12 @@ use RuntimeException;
  * reportes): valida, guarda un temporal privado, sube a Drive y solo
  * borra el temporal cuando la subida y el registro están confirmados.
  *
- * Estructura en Drive:
+ * Estructura en Drive (ver App\Support\DriveDestination):
+ *   Dayana Assistant / <Área> / Gastos / <Año> / <NN - Mes> / <Viaje> / Comprobantes
+ *   Dayana Assistant / <Área> / Servicios / <Cliente> / <Visita> / Fotografías
+ *   Dayana Assistant / <Área> / Documentos generales
+ *   Dayana Assistant / Pruebas
+ * Sin 'destination' se usa la ruta anterior:
  *   Dayana Assistant / <Área> / <Proyecto|General> / <categoría>
  */
 class DriveStorageService
@@ -39,8 +46,9 @@ class DriveStorageService
     /**
      * @param array{
      *   contents?:string, path?:string, name:string,
-     *   workspace:string, project?:?string, category:string,
-     *   idempotency_key?:?string
+     *   destination?:DriveDestination,
+     *   workspace?:string, project?:?string, category?:string,
+     *   occurred_at?:mixed, idempotency_key?:?string
      * } $input
      */
     public function store(User $user, array $input): DriveFile
@@ -56,9 +64,28 @@ class DriveStorageService
         }
 
         $contents = $this->readContents($input);
-        $category = $this->validateCategory((string) ($input['category'] ?? ''));
-        $workspace = $this->tasks->getWorkspace($user, (string) ($input['workspace'] ?? ''));
-        $project = $this->resolveProject($workspace, $input['project'] ?? null);
+
+        $destination = $input['destination'] ?? null;
+
+        if ($destination !== null && !$destination instanceof DriveDestination) {
+            throw new InvalidArgumentException('Destino no válido.');
+        }
+
+        if ($destination) {
+            $category = $destination->category;
+            $workspace = $destination->workspace
+                ? $this->tasks->getWorkspace($user, $destination->workspace)
+                : null;
+            $project = null;
+            $segments = $this->destinationSegments($destination, $workspace);
+            $leaf = $destination->leafName();
+        } else {
+            $category = $this->validateCategory((string) ($input['category'] ?? ''));
+            $workspace = $this->tasks->getWorkspace($user, (string) ($input['workspace'] ?? ''));
+            $project = $this->resolveProject($workspace, $input['project'] ?? null);
+            $segments = $this->legacySegments($workspace, $project, $category);
+            $leaf = $category;
+        }
 
         [$name, $mime] = $this->validateFile(
             (string) ($input['name'] ?? ''),
@@ -72,7 +99,15 @@ class DriveStorageService
             $sha,
             $workspace,
             $project,
-            $category
+            $category,
+            $destination ? $segments : null
+        );
+
+        $driveName = $this->driveName(
+            $name,
+            $leaf,
+            $sha,
+            $this->resolveDate($user, $input, $destination)
         );
 
         $record = DriveFile::where('user_id', $user->id)
@@ -87,7 +122,8 @@ class DriveStorageService
         if (!$record) {
             $record = $this->createRecord(
                 $user, $key, $workspace, $project, $category,
-                $name, $mime, strlen($contents), $sha, $contents
+                $name, $driveName, $segments, $mime,
+                strlen($contents), $sha, $contents
             );
 
             if ($record->status === DriveFile::UPLOADED) {
@@ -97,7 +133,7 @@ class DriveStorageService
             $record->update(['temp_path' => $this->stage($user, $contents)]);
         }
 
-        return $this->upload($user, $record->fresh(), $workspace, $project);
+        return $this->upload($user, $record->fresh());
     }
 
     /**
@@ -126,12 +162,7 @@ class DriveStorageService
             }
 
             try {
-                $this->upload(
-                    $user,
-                    $record,
-                    $record->workspace ?? throw new RuntimeException('Sin área.'),
-                    $record->project
-                );
+                $this->upload($user, $record);
                 $done++;
             } catch (GoogleNotConnectedException $e) {
                 break; // sin conexión no tiene caso seguir
@@ -147,12 +178,8 @@ class DriveStorageService
     // Subida
     // ------------------------------------------------------------
 
-    protected function upload(
-        User $user,
-        DriveFile $record,
-        Workspace $workspace,
-        ?Project $project
-    ): DriveFile {
+    protected function upload(User $user, DriveFile $record): DriveFile
+    {
         // Una sola subida a la vez por archivo.
         $lock = \Illuminate\Support\Facades\Cache::lock(
             'drive-upload:' . $user->id . ':' . $record->id,
@@ -168,18 +195,14 @@ class DriveStorageService
         }
 
         try {
-            return $this->doUpload($user, $record, $workspace, $project);
+            return $this->doUpload($user, $record);
         } finally {
             $lock->release();
         }
     }
 
-    protected function doUpload(
-        User $user,
-        DriveFile $record,
-        Workspace $workspace,
-        ?Project $project
-    ): DriveFile {
+    protected function doUpload(User $user, DriveFile $record): DriveFile
+    {
         $record->refresh();
 
         if ($record->status === DriveFile::UPLOADED) {
@@ -199,18 +222,22 @@ class DriveStorageService
                 throw new RuntimeException('El temporal no coincide con el original.');
             }
 
-            $names = [
-                config('assistant.drive.root_folder', 'Dayana Assistant'),
-                $workspace->name,
-                $project?->name ?? config('assistant.drive.general_project_folder', 'General'),
-                $record->category,
-            ];
+            // La ruta se fijó al crear el registro; los anteriores a la
+            // jerarquía se calculan como antes.
+            $names = $record->drive_path
+                ?: $this->legacySegments(
+                    $record->workspace,
+                    $record->project,
+                    $record->category
+                );
+
+            $remoteName = $record->drive_name ?: $record->original_name;
 
             try {
                 $folderId = $this->drive->ensureFolderPath($user, $names);
 
                 $result = $this->drive->uploadFile(
-                    $user, $folderId, $record->original_name,
+                    $user, $folderId, $remoteName,
                     $record->mime_type, $contents, $record->idempotency_key
                 );
             } catch (DriveApiException $e) {
@@ -223,7 +250,7 @@ class DriveStorageService
                 $folderId = $this->drive->ensureFolderPath($user, $names);
 
                 $result = $this->drive->uploadFile(
-                    $user, $folderId, $record->original_name,
+                    $user, $folderId, $remoteName,
                     $record->mime_type, $contents, $record->idempotency_key
                 );
             }
@@ -394,18 +421,101 @@ class DriveStorageService
     protected function idempotencyKey(
         ?string $given,
         string $sha,
-        Workspace $workspace,
+        ?Workspace $workspace,
         ?Project $project,
-        string $category
+        string $category,
+        ?array $segments = null
     ): string {
         if ($given !== null && trim($given) !== '') {
             return mb_substr('k:' . hash('sha256', trim($given)), 0, 120);
         }
 
         // Mismo contenido en el mismo destino = mismo archivo.
+        if ($segments !== null) {
+            return 'd:' . hash('sha256', $sha . '|' . implode('/', $segments));
+        }
+
         return 'h:' . hash('sha256', implode('|', [
-            $sha, $workspace->id, $project?->id ?? 0, $category,
+            $sha, $workspace?->id ?? 0, $project?->id ?? 0, $category,
         ]));
+    }
+
+    // ------------------------------------------------------------
+    // Rutas y nombres
+    // ------------------------------------------------------------
+
+    /**
+     * @return string[]
+     */
+    protected function destinationSegments(
+        DriveDestination $destination,
+        ?Workspace $workspace
+    ): array {
+        $segments = [config('assistant.drive.root_folder', 'Dayana Assistant')];
+
+        if ($workspace) {
+            $segments[] = $workspace->name;
+        }
+
+        $segments = array_merge($segments, $destination->relative);
+
+        if (count($segments) > 10) {
+            throw new InvalidArgumentException('La ruta de carpetas es demasiado profunda.');
+        }
+
+        return $segments;
+    }
+
+    /**
+     * Ruta anterior a la jerarquía (se conserva por compatibilidad).
+     *
+     * @return string[]
+     */
+    protected function legacySegments(
+        ?Workspace $workspace,
+        ?Project $project,
+        string $category
+    ): array {
+        return [
+            config('assistant.drive.root_folder', 'Dayana Assistant'),
+            $workspace?->name ?? 'General',
+            $project?->name ?? config('assistant.drive.general_project_folder', 'General'),
+            $category,
+        ];
+    }
+
+    protected function resolveDate(User $user, array $input, ?DriveDestination $destination): CarbonImmutable
+    {
+        $given = $input['occurred_at'] ?? $destination?->date;
+
+        $date = $given
+            ? CarbonImmutable::parse($given)
+            : CarbonImmutable::now();
+
+        return $date->setTimezone($user->timezone ?: config('app.timezone'));
+    }
+
+    /**
+     * Nombre identificable en Drive; el original queda en MySQL.
+     *   2026-12-16_comprobantes_ticket-gasolina_a1b2c3.jpg
+     */
+    protected function driveName(
+        string $originalName,
+        string $leaf,
+        string $sha,
+        CarbonImmutable $when
+    ): string {
+        $ext = mb_strtolower(pathinfo($originalName, PATHINFO_EXTENSION));
+        $base = Str::slug(pathinfo($originalName, PATHINFO_FILENAME));
+        $base = $base !== '' ? mb_substr($base, 0, 60) : 'archivo';
+
+        $leafSlug = Str::slug($leaf) ?: 'archivo';
+
+        return $when->format('Y-m-d')
+            . '_' . $leafSlug
+            . '_' . $base
+            . '_' . substr($sha, 0, 6)
+            . '.' . $ext;
     }
 
     // ------------------------------------------------------------
@@ -413,9 +523,9 @@ class DriveStorageService
     // ------------------------------------------------------------
 
     protected function createRecord(
-        User $user, string $key, Workspace $workspace, ?Project $project,
-        string $category, string $name, string $mime, int $size,
-        string $sha, string $contents
+        User $user, string $key, ?Workspace $workspace, ?Project $project,
+        string $category, string $name, string $driveName, array $segments,
+        string $mime, int $size, string $sha, string $contents
     ): DriveFile {
         $path = $this->stage($user, $contents);
 
@@ -423,10 +533,12 @@ class DriveStorageService
             return DriveFile::create([
                 'user_id' => $user->id,
                 'idempotency_key' => $key,
-                'workspace_id' => $workspace->id,
+                'workspace_id' => $workspace?->id,
                 'project_id' => $project?->id,
                 'category' => $category,
                 'original_name' => $name,
+                'drive_name' => $driveName,
+                'drive_path' => $segments,
                 'mime_type' => $mime,
                 'size_bytes' => $size,
                 'sha256' => $sha,

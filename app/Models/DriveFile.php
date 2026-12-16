@@ -18,6 +18,7 @@ class DriveFile extends Model
         'project_id',
         'category',
         'original_name',
+        'drive_name',
         'mime_type',
         'size_bytes',
         'sha256',
@@ -27,6 +28,7 @@ class DriveFile extends Model
         'last_error',
         'drive_file_id',
         'drive_folder_id',
+        'drive_path',
         'web_view_link',
         'uploaded_at',
     ];
@@ -34,6 +36,7 @@ class DriveFile extends Model
     protected $casts = [
         'size_bytes' => 'integer',
         'attempts' => 'integer',
+        'drive_path' => 'array',
         'uploaded_at' => 'datetime',
     ];
 

@@ -25,7 +25,7 @@ class GoogleDriveService
     public const FILES_URL = 'https://www.googleapis.com/drive/v3/files';
     public const UPLOAD_URL = 'https://www.googleapis.com/upload/drive/v3/files';
     public const FOLDER_MIME = 'application/vnd.google-apps.folder';
-    public const FILE_FIELDS = 'id,name,parents,webViewLink,size';
+    public const FILE_FIELDS = 'id,name,parents,webViewLink,size,mimeType,md5Checksum';
 
     public function __construct(
         protected GoogleOAuthService $oauth
@@ -278,8 +278,37 @@ class GoogleDriveService
             'folder_id' => $file['parents'][0] ?? $folderId,
             'web_view_link' => $file['webViewLink'] ?? null,
             'name' => $file['name'] ?? '',
+            'mime_type' => $file['mimeType'] ?? null,
+            'size' => isset($file['size']) ? (int) $file['size'] : null,
+            'md5' => $file['md5Checksum'] ?? null,
             'existing' => $existing,
         ];
+    }
+
+    /**
+     * Metadatos que Drive tiene del archivo (tamaño, MIME, MD5).
+     *
+     * @return array<string,mixed>
+     */
+    public function fileMetadata(User $user, string $fileId): array
+    {
+        $response = $this->send($user, 'GET',
+            self::FILES_URL . '/' . rawurlencode($fileId),
+            ['query' => ['fields' => self::FILE_FIELDS]]
+        );
+
+        return (array) $response->json();
+    }
+
+    /**
+     * Descarga el contenido (para verificar integridad).
+     */
+    public function downloadFile(User $user, string $fileId): string
+    {
+        return $this->send($user, 'GET',
+            self::FILES_URL . '/' . rawurlencode($fileId),
+            ['query' => ['alt' => 'media']]
+        )->body();
     }
 
     // ------------------------------------------------------------
