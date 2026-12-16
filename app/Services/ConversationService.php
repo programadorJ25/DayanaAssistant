@@ -4,13 +4,33 @@ namespace App\Services;
 
 use App\Models\User;
 use App\Models\ConversationMessage;
+use App\Models\ConversationSummary;
 
 class ConversationService
 {
-    public function history(
+    /**
+     * Tamaño de la ventana de mensajes recientes (configurable).
+     */
+    public function windowLimit(): int
+    {
+        return max(2, min(40, (int) config(
+            'assistant.memory.window_messages',
+            12
+        )));
+    }
+
+    public function windowHours(): int
+    {
+        return max(1, min(168, (int) config(
+            'assistant.memory.window_hours',
+            24
+        )));
+    }
+
+    protected function windowQuery(
         User $user,
-        int $limit = 12
-    ): array {
+        ?int $limit = null
+    ) {
         return ConversationMessage::where(
             'user_id',
             $user->id
@@ -18,10 +38,17 @@ class ConversationService
             ->where(
                 'created_at',
                 '>=',
-                now()->subHours(24)
+                now()->subHours($this->windowHours())
             )
             ->latest('id')
-            ->limit($limit)
+            ->limit($limit ?? $this->windowLimit());
+    }
+
+    public function history(
+        User $user,
+        ?int $limit = null
+    ): array {
+        return $this->windowQuery($user, $limit)
             ->get()
             ->reverse()
             ->map(fn ($message) => [
@@ -30,6 +57,17 @@ class ConversationService
             ])
             ->values()
             ->all();
+    }
+
+    /**
+     * IDs de los mensajes que hoy viajan en la ventana. Todo lo demás
+     * es candidato a entrar en el resumen persistente.
+     *
+     * @return array<int,int>
+     */
+    public function windowIds(User $user): array
+    {
+        return $this->windowQuery($user)->pluck('id')->all();
     }
 
     public function save(
@@ -63,6 +101,12 @@ class ConversationService
     public function clear(User $user): void
     {
         ConversationMessage::where(
+            'user_id',
+            $user->id
+        )->delete();
+
+        // El resumen persistente también es parte de la conversación.
+        ConversationSummary::where(
             'user_id',
             $user->id
         )->delete();
