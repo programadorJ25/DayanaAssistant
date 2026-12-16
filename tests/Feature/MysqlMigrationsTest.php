@@ -43,6 +43,13 @@ class MysqlMigrationsTest extends TestCase
             'La base de verificación debe terminar en _verify.'
         );
 
+        // Nunca la base de desarrollo ni cualquier otra ya configurada.
+        foreach ((array) config('database.connections') as $name => $connection) {
+            if (($connection['database'] ?? null) === $database) {
+                $this->fail("La base {$database} coincide con la conexión {$name}.");
+            }
+        }
+
         config(['database.connections.mysql_verify' => [
             'driver' => 'mysql',
             'host' => getenv('MYSQL_VERIFY_HOST') ?: '127.0.0.1',
