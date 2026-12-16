@@ -59,4 +59,5 @@ Despliegue, Supervisor, arranque ordenado con MySQL, vigilante, salud,
 mantenimiento y recuperación: ver [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
 Google Drive: [`docs/GOOGLE_DRIVE.md`](docs/GOOGLE_DRIVE.md).
 Memoria persistente: [`docs/MEMORY.md`](docs/MEMORY.md).
+Gastos y comprobantes: [`docs/EXPENSES.md`](docs/EXPENSES.md).
 Estado y decisiones del proyecto: [`docs/HANDOFF.md`](docs/HANDOFF.md).

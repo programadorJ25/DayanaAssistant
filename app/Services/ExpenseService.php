@@ -220,6 +220,12 @@ class ExpenseService
      */
     public function resume(Expense $expense, ?string $caption = null): array
     {
+        // Ya leído o resuelto (p. ej. el mismo update entregado dos veces):
+        // no se vuelve a descargar ni a llamar a la IA.
+        if (!in_array($expense->status, [Expense::RECEIPT_RECEIVED, Expense::PENDING_PROCESSING], true)) {
+            return $this->reply($this->render($expense), $expense, $this->keyboard($expense));
+        }
+
         $user = $expense->user;
         $contents = null;
 
@@ -969,7 +975,8 @@ class ExpenseService
         } else {
             [$from, $to, $label] = $this->period($lower, $now);
             $query->where('status', Expense::CONFIRMED)
-                ->whereBetween('expense_date', [$from, $to]);
+                ->whereDate('expense_date', '>=', $from)
+                ->whereDate('expense_date', '<=', $to);
             $title = $label;
         }
 

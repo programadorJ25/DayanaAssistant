@@ -286,6 +286,11 @@ TXT;
             return null;
         }
 
+        // Importes negativos (o entre paréntesis) no son gastos válidos.
+        if (preg_match('/^\s*[-\x{2212}(]/u', (string) $value)) {
+            return null;
+        }
+
         $v = preg_replace('/[^\d.,]/', '', (string) $value) ?? '';
 
         if ($v === '') {

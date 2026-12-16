@@ -19,6 +19,13 @@ Implementada en la rama `feature/dayana-v0.2.0` (commits independientes). Ver [`
 
 Capa de almacenamiento implementada (ver [`docs/GOOGLE_DRIVE.md`](GOOGLE_DRIVE.md)). Pendiente: redirect HTTPS en el VPS, migrar, y las verificaciones de despliegue de las etapas 1 y 2 (MySQL real, monitor externo, respaldos).
 
+## Etapa 3B: gastos (Dayana Expenses)
+
+Comprobantes por Telegram → Drive → lectura con IA → confirmación del usuario
+(ver [`docs/EXPENSES.md`](EXPENSES.md)). Implementada en la rama, pendiente de revisión.
+Fuera de alcance por ahora: conciliación bancaria, correos a administración,
+reportes PDF/Excel, dashboard web, integración con Servicios de Golf.
+
 ## Decisiones vigentes
 
 - Laravel 12, MySQL, Telegram, OpenAI y la arquitectura existente se conservan.
