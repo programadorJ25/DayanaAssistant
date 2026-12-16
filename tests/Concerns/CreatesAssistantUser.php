@@ -51,6 +51,25 @@ trait CreatesAssistantUser
         return $user;
     }
 
+    /**
+     * Asegurar que el usuario pertenezca a un área (jh, termsa, personal).
+     */
+    protected function joinWorkspace(
+        User $user,
+        string $slug
+    ): Workspace {
+        $workspace = Workspace::firstOrCreate(
+            ['slug' => $slug],
+            ['name' => strtoupper($slug), 'is_active' => true]
+        );
+
+        $user->workspaces()->syncWithoutDetaching([
+            $workspace->id => ['role' => 'owner'],
+        ]);
+
+        return $workspace;
+    }
+
     protected function telegramUpdate(
         int $updateId,
         string $text = '/ping',
