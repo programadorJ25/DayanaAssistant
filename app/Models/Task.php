@@ -30,6 +30,8 @@ class Task extends Model
         'due_at',
         'remind_at',
         'follow_up_at',
+        'follow_up_every',
+        'follow_up_time',
         'completed_at',
         'reminder_sent_at',
         'source',

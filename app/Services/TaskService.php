@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\User;
 use App\Models\Task;
 use App\Models\Workspace;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
@@ -71,6 +72,26 @@ class TaskService
 
         $projectId = $options['project_id'] ?? null;
 
+        // Seguimiento recurrente: frecuencia + hora LOCAL; el primer
+        // follow_up_at se calcula con la zona horaria actual del usuario.
+        $every = $options['follow_up_every'] ?? null;
+        $every = $every === '' ? null : $every;
+        $time = $options['follow_up_time'] ?? null;
+        $time = $time === '' ? null : $time;
+
+        $this->validateRecurrence($every, $time);
+
+        if ($every !== null && ($options['follow_up_at'] ?? null) === null) {
+            $options['follow_up_at'] = $this->nextFollowUpAt(
+                $user,
+                $time,
+                $options['due_at'] ?? null
+            )?->format('Y-m-d H:i:s');
+        }
+
+        $options['follow_up_every'] = $every;
+        $options['follow_up_time'] = $every === null ? null : $time;
+
         if (
             $projectId !== null &&
             !$workspace->projects()->whereKey($projectId)->exists()
@@ -123,6 +144,8 @@ class TaskService
                 'due_at' => $options['due_at'] ?? null,
                 'remind_at' => $options['remind_at'] ?? null,
                 'follow_up_at' => $options['follow_up_at'] ?? null,
+                'follow_up_every' => $options['follow_up_every'] ?? null,
+                'follow_up_time' => $options['follow_up_time'] ?? null,
                 'source' => $options['source'] ?? 'telegram',
                 'source_update_id' => $options['source_update_id'] ?? null,
                 'source_item_index' => $options['source_item_index'] ?? 0,
@@ -419,6 +442,8 @@ class TaskService
             'due_at',
             'remind_at',
             'follow_up_at',
+            'follow_up_every',
+            'follow_up_time',
         ];
 
         $changes = array_intersect_key(
@@ -482,6 +507,8 @@ class TaskService
 
             $previous = $task->getAttributes();
 
+            $changes = $this->applyRecurrenceChanges($user, $task, $changes);
+
             // Reactivar el envío si cambia el recordatorio.
             if (
                 array_key_exists('remind_at', $changes) &&
@@ -517,6 +544,26 @@ class TaskService
         User $user,
         string $timezone
     ): User {
+        return $this->changeTimezone($user, $timezone)['user'];
+    }
+
+    /**
+     * Cambia la zona horaria del usuario.
+     *
+     * - Seguimientos recurrentes: conservan su HORA LOCAL ("09:00") y se
+     *   reprograman en la nueva zona.
+     * - keep = 'instants' (por defecto): recordatorios, vencimientos y
+     *   seguimientos puntuales conservan el mismo instante absoluto.
+     * - keep = 'local_times': esos mismos compromisos conservan la hora de
+     *   reloj ("a las 09:00 donde esté") y se mueven en consecuencia.
+     *
+     * @return array{user:User,previous:?string,recurring_rescheduled:int,local_times_shifted:int,keep:string}
+     */
+    public function changeTimezone(
+        User $user,
+        string $timezone,
+        string $keep = 'instants'
+    ): array {
         if (!in_array(
             $timezone,
             \DateTimeZone::listIdentifiers(),
@@ -527,10 +574,205 @@ class TaskService
             );
         }
 
-        $user->update([
-            'timezone' => $timezone,
-        ]);
+        if (!in_array($keep, ['instants', 'local_times'], true)) {
+            throw new InvalidArgumentException(
+                'Indica si los horarios conservan el instante o la hora local.'
+            );
+        }
 
-        return $user->refresh();
+        $previous = $user->timezone;
+
+        return DB::transaction(function () use ($user, $timezone, $keep, $previous) {
+            $user->update(['timezone' => $timezone]);
+            $user->refresh();
+
+            $recurring = 0;
+            $shifted = 0;
+
+            $tasks = $this->taskQuery($user)->open()->lockForUpdate()->get();
+
+            foreach ($tasks as $task) {
+                $before = $task->getAttributes();
+                $isRecurring = $task->follow_up_every === 'daily' && $task->follow_up_time;
+
+                if ($keep === 'local_times' && $previous && $previous !== $timezone) {
+                    $fields = ['due_at'];
+
+                    if ($task->reminder_sent_at === null) {
+                        $fields[] = 'remind_at';
+                    }
+
+                    if (!$isRecurring) {
+                        $fields[] = 'follow_up_at';
+                    }
+
+                    foreach ($fields as $field) {
+                        if ($task->{$field} === null) {
+                            continue;
+                        }
+
+                        $wall = CarbonImmutable::parse(
+                            $task->{$field}->copy()->utc()->format('Y-m-d H:i:s'),
+                            'UTC'
+                        )->setTimezone($previous)->format('Y-m-d H:i:s');
+
+                        $task->{$field} = CarbonImmutable::createFromFormat(
+                            '!Y-m-d H:i:s',
+                            $wall,
+                            $timezone
+                        )->utc();
+
+                        $shifted++;
+                    }
+                }
+
+                if ($isRecurring) {
+                    $task->follow_up_at = $this->nextFollowUpAt(
+                        $user,
+                        $task->follow_up_time,
+                        $task->due_at
+                    );
+
+                    $recurring++;
+                }
+
+                if ($task->isDirty()) {
+                    $task->save();
+
+                    $task->histories()->create([
+                        'user_id' => $user->id,
+                        'action' => 'timezone_changed',
+                        'previous_values' => $before,
+                        'new_values' => $task->getAttributes(),
+                        'description' => "Zona horaria: {$previous} → {$timezone} ({$keep}).",
+                    ]);
+                }
+            }
+
+            return [
+                'user' => $user,
+                'previous' => $previous,
+                'recurring_rescheduled' => $recurring,
+                'local_times_shifted' => $shifted,
+                'keep' => $keep,
+            ];
+        });
+    }
+
+    /**
+     * Próximo seguimiento (UTC) a la hora LOCAL indicada, estrictamente
+     * posterior a $after (ahora por defecto). null si ya pasó el vencimiento.
+     */
+    public function nextFollowUpAt(
+        User $user,
+        string $time,
+        \DateTimeInterface|string|null $dueAt = null,
+        ?\DateTimeInterface $after = null
+    ): ?CarbonImmutable {
+        $tz = $user->timezone ?: config('app.timezone');
+
+        $base = $after
+            ? CarbonImmutable::instance($after)
+            : CarbonImmutable::now();
+
+        $local = $base->setTimezone($tz);
+
+        [$hour, $minute] = array_map('intval', explode(':', $time));
+
+        $next = $local->setTime($hour, $minute, 0);
+
+        if ($next->lessThanOrEqualTo($local)) {
+            $next = $local->addDay()->setTime($hour, $minute, 0);
+        }
+
+        $next = $next->utc();
+
+        if ($dueAt !== null) {
+            $due = $dueAt instanceof \DateTimeInterface
+                ? CarbonImmutable::instance($dueAt)
+                : CarbonImmutable::parse($dueAt, 'UTC');
+
+            if ($next->greaterThan($due)) {
+                return null;
+            }
+        }
+
+        return $next;
+    }
+
+    protected function validateRecurrence(?string $every, ?string $time): void
+    {
+        if ($every === null && $time === null) {
+            return;
+        }
+
+        if ($every !== 'daily') {
+            throw new InvalidArgumentException(
+                'Solo se admite el seguimiento diario (daily).'
+            );
+        }
+
+        if ($time === null || !preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', $time)) {
+            throw new InvalidArgumentException(
+                'Indica la hora local del seguimiento en formato HH:MM.'
+            );
+        }
+    }
+
+    /**
+     * Combina los cambios de recurrencia con el estado actual y recalcula
+     * follow_up_at cuando corresponde.
+     *
+     * @param array<string,mixed> $changes
+     * @return array<string,mixed>
+     */
+    protected function applyRecurrenceChanges(User $user, Task $task, array $changes): array
+    {
+        $touches = array_key_exists('follow_up_every', $changes)
+            || array_key_exists('follow_up_time', $changes);
+
+        $every = array_key_exists('follow_up_every', $changes)
+            ? $changes['follow_up_every']
+            : $task->follow_up_every;
+
+        $time = array_key_exists('follow_up_time', $changes)
+            ? $changes['follow_up_time']
+            : $task->follow_up_time;
+
+        $every = $every === '' ? null : $every;
+        $time = $time === '' ? null : $time;
+
+        if ($touches && $every === null) {
+            // Se quita la recurrencia; el siguiente follow_up_at no se toca
+            // salvo que se pida explícitamente.
+            $changes['follow_up_every'] = null;
+            $changes['follow_up_time'] = null;
+
+            return $changes;
+        }
+
+        if ($every === null) {
+            return $changes;
+        }
+
+        $dueChanged = array_key_exists('due_at', $changes);
+
+        if (!$touches && !$dueChanged) {
+            return $changes;
+        }
+
+        $this->validateRecurrence($every, $time);
+
+        $changes['follow_up_every'] = $every;
+        $changes['follow_up_time'] = $time;
+
+        if (!array_key_exists('follow_up_at', $changes)) {
+            $due = $dueChanged ? $changes['due_at'] : $task->due_at;
+
+            $changes['follow_up_at'] = $this->nextFollowUpAt($user, $time, $due)
+                ?->format('Y-m-d H:i:s');
+        }
+
+        return $changes;
     }
 }

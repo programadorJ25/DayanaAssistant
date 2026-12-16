@@ -64,6 +64,18 @@ class HealthService
                 'jobs_fallidos',
                 fn() => $this->checkFailedJobs()
             );
+            $checks[] = $this->safely(
+                'openai',
+                fn() => $this->checkOpenAi()
+            );
+            $checks[] = $this->safely(
+                'presupuesto_ia',
+                fn() => $this->checkAiBudget()
+            );
+            $checks[] = $this->safely(
+                'google_drive',
+                fn() => $this->checkDrive()
+            );
 
             if ($includeTelegram) {
                 $checks[] = $this->safely(
@@ -147,9 +159,13 @@ class HealthService
      */
     public function alert(array $result): bool
     {
+        // Fallas, y avisos marcados para notificar (OpenAI, presupuesto,
+        // Drive): no deben apagar el monitor externo, pero sí avisar al
+        // administrador con la misma deduplicación y cooldown.
         $failing = array_values(array_filter(
             $result['checks'],
             fn($check) => $check['status'] === self::FAIL
+                || !empty($check['notify'])
         ));
 
         if ($failing === []) {
@@ -250,6 +266,79 @@ class HealthService
             'status' => $status,
             'message' => $message,
         ];
+    }
+
+    protected function notice(string $name, string $message): array
+    {
+        return $this->check($name, self::WARN, $message) + ['notify' => true];
+    }
+
+    /**
+     * Fallas persistentes de OpenAI: solicitudes inciertas (sin respuesta
+     * confirmada) recientes sin ninguna completada después.
+     */
+    protected function checkOpenAi(): array
+    {
+        $window = now()->subMinutes(30);
+        $threshold = max(1, (int) config('assistant.health.openai_failures_threshold', 3));
+
+        $uncertain = \App\Models\AiUsageLog::where('status', 'uncertain')
+            ->where('created_at', '>=', $window)
+            ->count();
+
+        $lastOk = \App\Models\AiUsageLog::where('status', 'completed')
+            ->where('created_at', '>=', $window)
+            ->exists();
+
+        if ($uncertain >= $threshold && !$lastOk) {
+            return $this->notice(
+                'openai',
+                "{$uncertain} solicitudes sin respuesta en 30 min (DAY-AI-001)."
+            );
+        }
+
+        return $this->check('openai', self::OK, 'Sin fallas persistentes.');
+    }
+
+    protected function checkAiBudget(): array
+    {
+        $totals = app(AiUsageService::class)->totals();
+
+        if ($totals['monthly_remaining'] <= 0 || $totals['daily_remaining'] <= 0) {
+            return $this->notice(
+                'presupuesto_ia',
+                'Presupuesto de IA agotado (DAY-AI-002); los comandos '
+                    . 'deterministas siguen disponibles.'
+            );
+        }
+
+        return $this->check('presupuesto_ia', self::OK, 'Presupuesto disponible.');
+    }
+
+    protected function checkDrive(): array
+    {
+        $revoked = \App\Models\GoogleConnection::where('status', '!=', 'connected')->count();
+
+        if ($revoked > 0) {
+            return $this->notice(
+                'google_drive',
+                'Google Drive desconectado o revocado (DAY-GD-001).'
+            );
+        }
+
+        $stuck = \App\Models\DriveFile::whereIn('status', [
+            \App\Models\DriveFile::PENDING,
+            \App\Models\DriveFile::FAILED,
+        ])->where('updated_at', '<=', now()->subMinutes(60))->count();
+
+        if ($stuck > 0) {
+            return $this->notice(
+                'google_drive',
+                "{$stuck} archivo(s) sin subir tras 60 min (DAY-GD-002)."
+            );
+        }
+
+        return $this->check('google_drive', self::OK, 'Drive en orden.');
     }
 
     protected function minutesSince(string $iso): float

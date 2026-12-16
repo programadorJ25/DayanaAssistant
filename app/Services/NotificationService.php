@@ -38,7 +38,7 @@ class NotificationService
             $key = "followup:{$task->id}:"
                 . $task->follow_up_at->timestamp;
 
-            $this->deliver(
+            $sent = $this->deliver(
                 $user,
                 $key,
                 'task_follow_up',
@@ -48,10 +48,16 @@ class NotificationService
                         ->timezone($user->timezone)
                         ->format('d/m/Y H:i');
 
+                    $repeat = $task->follow_up_every === 'daily'
+                        ? "🔁 Se repite todos los días a las {$task->follow_up_time} "
+                            . "(hora local)\n"
+                        : '';
+
                     return "🔄 SEGUIMIENTO PENDIENTE\n\n"
                         . "#{$task->id} — {$task->title}\n\n"
                         . "🏢 {$task->workspace->name}\n"
-                        . "📅 Seguimiento: {$date}\n\n"
+                        . "📅 Seguimiento: {$date}\n"
+                        . $repeat . "\n"
                         . "Es momento de revisar el estado "
                         . "de este pendiente.\n\n"
                         . "Puedes indicarme si ya se resolvió "
@@ -59,6 +65,28 @@ class NotificationService
                 },
                 $task->id
             );
+
+            // Seguimiento diario: tras entregarlo, programar el siguiente
+            // (solo hacia el futuro: si estuvo desconectado no se inunda de
+            // avisos atrasados) y terminar la serie al pasar el vencimiento.
+            // Solo avanza si follow_up_at no cambió mientras tanto.
+            if (
+                $sent &&
+                $task->follow_up_every === 'daily' &&
+                $task->follow_up_time
+            ) {
+                $next = $this->tasks->nextFollowUpAt(
+                    $user,
+                    $task->follow_up_time,
+                    $task->due_at
+                );
+
+                Task::whereKey($task->id)
+                    ->where('follow_up_at', $task->getRawOriginal('follow_up_at'))
+                    ->update([
+                        'follow_up_at' => $next?->format('Y-m-d H:i:s'),
+                    ]);
+            }
         }
     }
 
