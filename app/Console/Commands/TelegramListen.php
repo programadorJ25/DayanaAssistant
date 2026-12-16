@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Services\HealthService;
 use App\Services\TelegramService;
 use App\Services\TelegramUpdateService;
 use Illuminate\Console\Command;
@@ -37,7 +38,9 @@ class TelegramListen extends Command
             return self::FAILURE;
         }
 
-        $webhook = $telegram->getWebhookInfo();
+        // Si Telegram no responde al arrancar, esperar en lugar
+        // de salir: salir rápido deja el proceso en FATAL.
+        $webhook = $this->webhookInfoWithRetry($telegram);
 
         if (!empty($webhook['result']['url'])) {
             $this->error('Existe un webhook activo.');
@@ -58,11 +61,21 @@ class TelegramListen extends Command
         // Conservar nuestro offset anterior.
         $offset = Cache::get('telegram_update_offset');
 
+        $failures = 0;
+
         while (true) {
             try {
                 $response = $telegram->getUpdates(
                     $offset,
                     20
+                );
+
+                // Latido para assistant:health.
+                $failures = 0;
+
+                Cache::forever(
+                    HealthService::LISTENER_HEARTBEAT_KEY,
+                    now()->toIso8601String()
                 );
 
                 foreach ($response['result'] ?? [] as $update) {
@@ -97,12 +110,42 @@ class TelegramListen extends Command
                 }
 
             } catch (Throwable $e) {
+                $failures++;
+
+                // Registrar el primer error y luego uno de cada
+                // diez, para no saturar la bitácora.
+                if ($failures === 1 || $failures % 10 === 0) {
+                    $this->error(
+                        'Error de Telegram: '
+                        . get_class($e)
+                        . " (fallo consecutivo {$failures})"
+                    );
+                }
+
+                // Espera creciente: 5, 10, 20, 40 y 60 s.
+                sleep(min(5 * (2 ** min($failures - 1, 4)), 60));
+            }
+        }
+    }
+
+    protected function webhookInfoWithRetry(
+        TelegramService $telegram
+    ): array {
+        $delay = 5;
+
+        while (true) {
+            try {
+                return $telegram->getWebhookInfo();
+            } catch (Throwable $e) {
                 $this->error(
-                    'Error de Telegram: '
+                    'Telegram no disponible al iniciar ('
                     . get_class($e)
+                    . "). Reintento en {$delay} s."
                 );
 
-                sleep(5);
+                sleep($delay);
+
+                $delay = min($delay * 2, 60);
             }
         }
     }

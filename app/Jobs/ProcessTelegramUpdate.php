@@ -15,7 +15,11 @@ class ProcessTelegramUpdate implements ShouldQueue
 
     public int $tries = 3;
 
-    public int $timeout = 600;
+    // Debe ser menor que retry_after de la cola (660 s en el VPS);
+    // assistant:health lo verifica.
+    public const TIMEOUT = 600;
+
+    public int $timeout = self::TIMEOUT;
 
     public bool $failOnTimeout = true;
 

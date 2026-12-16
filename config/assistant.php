@@ -74,4 +74,44 @@ return [
         ],
     ],
 
+    'health' => [
+        // Archivo que pausa vigilante y alertas durante mantenimiento.
+        'maintenance_flag' => env(
+            'ASSISTANT_MAINTENANCE_FLAG',
+            storage_path('framework/dayana.maintenance')
+        ),
+
+        // El latido del worker se emite cada 5 minutos.
+        'worker_heartbeat_max_age_minutes' => (int) env(
+            'ASSISTANT_HEALTH_WORKER_MAX_AGE',
+            15
+        ),
+
+        // El listener renueva su latido en cada ciclo de ~20 s.
+        'listener_heartbeat_max_age_minutes' => (int) env(
+            'ASSISTANT_HEALTH_LISTENER_MAX_AGE',
+            3
+        ),
+
+        // Antigüedad máxima de jobs o updates sin atender.
+        'backlog_max_age_minutes' => (int) env(
+            'ASSISTANT_HEALTH_BACKLOG_MAX_AGE',
+            15
+        ),
+
+        'failed_jobs_warn_threshold' => (int) env(
+            'ASSISTANT_HEALTH_FAILED_JOBS_WARN',
+            1
+        ),
+
+        // Tiempo mínimo entre alertas del mismo problema.
+        'alert_cooldown_minutes' => (int) env(
+            'ASSISTANT_HEALTH_ALERT_COOLDOWN',
+            60
+        ),
+
+        // URL de monitor externo (dead-man's switch). Opcional.
+        'ping_url' => env('ASSISTANT_HEALTH_PING_URL'),
+    ],
+
 ];
