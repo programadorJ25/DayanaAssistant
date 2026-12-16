@@ -182,4 +182,53 @@ return [
         'ping_url' => env('ASSISTANT_HEALTH_PING_URL'),
     ],
 
+
+    // Almacenamiento en Google Drive (etapa 3A). Permiso drive.file.
+    'drive' => [
+        'enabled' => (bool) env('ASSISTANT_DRIVE_ENABLED', true),
+        'root_folder' => env('ASSISTANT_DRIVE_ROOT_FOLDER', 'Dayana Assistant'),
+        'general_project_folder' => 'General',
+
+        'categories' => [
+            'gastos',
+            'bitacoras',
+            'evidencias',
+            'reportes',
+            'fotografias',
+            'documentos',
+        ],
+
+        // Tamaño máximo por archivo (MB).
+        'max_mb' => (int) env('ASSISTANT_DRIVE_MAX_MB', 20),
+
+        // Extensión => tipos MIME aceptados (se compara contra el contenido).
+        'allowed_types' => [
+            'jpg' => ['image/jpeg'],
+            'jpeg' => ['image/jpeg'],
+            'png' => ['image/png'],
+            'webp' => ['image/webp'],
+            'heic' => ['image/heic', 'image/heif'],
+            'pdf' => ['application/pdf'],
+            'txt' => ['text/plain'],
+            'csv' => ['text/csv', 'text/plain', 'application/csv'],
+            'docx' => [
+                'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                'application/zip',
+            ],
+            'xlsx' => [
+                'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                'application/zip',
+            ],
+        ],
+
+        'timeout' => (int) env('ASSISTANT_DRIVE_TIMEOUT', 60),
+        'connect_timeout' => 10,
+        'retries' => (int) env('ASSISTANT_DRIVE_RETRIES', 3),
+        // Milisegundos de espera base entre reintentos (se duplica).
+        'retry_ms' => (int) env('ASSISTANT_DRIVE_RETRY_MS', 500),
+
+        // Enviar aviso por correo de Google al compartir en lectura.
+        'notify_on_share' => (bool) env('ASSISTANT_DRIVE_NOTIFY_SHARE', false),
+    ],
+
 ];

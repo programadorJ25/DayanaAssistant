@@ -42,6 +42,17 @@ return [
         'mode' => env('TELEGRAM_MODE', 'polling'),
         'webhook_url' => env('TELEGRAM_WEBHOOK_URL'),
     ],
+    'google' => [
+        // Solo desde .env del servidor; nunca en el repositorio.
+        'client_id' => env('GOOGLE_CLIENT_ID'),
+        'client_secret' => env('GOOGLE_CLIENT_SECRET'),
+        'redirect_uri' => env(
+            'GOOGLE_REDIRECT_URI',
+            'http://localhost:8000/integrations/google/callback'
+        ),
+        // Permiso mínimo: solo archivos creados por la aplicación.
+        'scope' => 'https://www.googleapis.com/auth/drive.file',
+    ],
     'openai' => [
         'api_key' => env('OPENAI_API_KEY'),
         'model' => env('OPENAI_MODEL', 'gpt-5-mini'),

@@ -38,6 +38,15 @@ return [
             'report' => false,
         ],
 
+        // Temporales de Drive: privado, sin URL pública ni "serve".
+        'drive_temp' => [
+            'driver' => 'local',
+            'root' => storage_path('app/private/drive-temp'),
+            'serve' => false,
+            'throw' => false,
+            'report' => false,
+        ],
+
         'public' => [
             'driver' => 'local',
             'root' => storage_path('app/public'),
