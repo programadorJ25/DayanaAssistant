@@ -60,3 +60,19 @@ desactiva herramientas, contexto y resumen sin tocar el resto.
 `MemoryServiceTest`, `TextToolsTest`, `ConversationSummaryTest`,
 `TechnicalHistoryTest`, `MemoryContextTest`, `AssistantMemoryTest`,
 `MemoryCommandsTest`. La IA está simulada: no usan red ni credenciales.
+
+## Olvidar también limpia las copias
+
+Al olvidar un recuerdo: los mensajes de conversación que lo originaron se
+anonimizan (`[eliminado por el usuario]`) y el resumen persistente se
+descarta si pudo haberlo absorbido (se conserva el cursor, así no se vuelve a
+resumir lo anterior). Límite conocido: si el dato se dijo en otros mensajes
+que no originaron el recuerdo, esos mensajes no se tocan.
+
+## Verificación en MySQL real (opcional, aislada)
+
+`tests/Feature/MysqlMigrationsTest.php` se omite por defecto. Para correrla:
+crea una base **vacía** cuyo nombre termine en `_verify` y, en tu terminal
+(no en `.env`), define `MYSQL_VERIFY_DATABASE`, `MYSQL_VERIFY_USERNAME` y
+`MYSQL_VERIFY_PASSWORD`. Corre las migraciones, ejercita la memoria, revierte
+y deja la base vacía. Aborta si la base no está vacía.

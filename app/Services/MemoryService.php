@@ -2,6 +2,8 @@
 
 namespace App\Services;
 
+use App\Models\ConversationMessage;
+use App\Models\ConversationSummary;
 use App\Models\Memory;
 use App\Models\MemoryEvent;
 use App\Models\Project;
@@ -492,7 +494,16 @@ class MemoryService
         // Debe ser una memoria visible para este usuario.
         $this->findVisible($user, $memoryId);
 
-        DB::transaction(function () use ($memory, $updateId) {
+        // Antes de vaciar: qué texto y qué mensajes originaron el recuerdo.
+        $forgottenText = trim($memory->subject . ' ' . $memory->content);
+        $traceUpdateIds = $this->traceUpdateIds($memory, $updateId);
+
+        DB::transaction(function () use (
+            $memory,
+            $updateId,
+            $forgottenText,
+            $traceUpdateIds
+        ) {
             // Vaciar el contenido de verdad, también en el historial.
             MemoryEvent::where('memory_id', $memory->id)->update([
                 'previous_content' => null,
@@ -522,6 +533,13 @@ class MemoryService
                 null,
                 $updateId
             );
+
+            // Que no reaparezca desde el historial ni desde el resumen.
+            $this->scrubConversationTraces(
+                $memory->user_id,
+                $forgottenText,
+                $traceUpdateIds
+            );
         });
 
         return [
@@ -529,6 +547,80 @@ class MemoryService
             'forgotten' => true,
             'id' => $memory->id,
         ];
+    }
+
+    /**
+     * Mensajes de Telegram que originaron o tocaron el recuerdo
+     * (sin contar el mensaje que pide olvidarlo).
+     *
+     * @return int[]
+     */
+    protected function traceUpdateIds(Memory $memory, ?int $exceptUpdateId): array
+    {
+        $ids = MemoryEvent::where('memory_id', $memory->id)
+            ->whereNotNull('source_update_id')
+            ->pluck('source_update_id')
+            ->all();
+
+        $ids[] = $memory->source_update_id;
+        $ids[] = $memory->last_source_update_id;
+
+        return array_values(array_filter(
+            array_unique($ids),
+            fn($id) => $id !== null && (int) $id !== (int) $exceptUpdateId
+        ));
+    }
+
+    /**
+     * Borra las copias del dato olvidado fuera de la tabla de memorias:
+     *  - los mensajes originales de la conversación se anonimizan;
+     *  - el resumen persistente se descarta si pudo haberlo absorbido
+     *    (conserva el cursor, así no se vuelve a resumir lo anterior).
+     *
+     * @param int[] $updateIds
+     */
+    protected function scrubConversationTraces(
+        int $userId,
+        string $forgottenText,
+        array $updateIds
+    ): void {
+        $messageIds = [];
+
+        if ($updateIds !== []) {
+            $messages = ConversationMessage::where('user_id', $userId)
+                ->whereIn('telegram_update_id', $updateIds);
+
+            $messageIds = $messages->pluck('id')->all();
+
+            $messages->update(['content' => '[eliminado por el usuario]']);
+        }
+
+        $summary = ConversationSummary::where('user_id', $userId)->first();
+
+        if (!$summary || trim($summary->summary) === '') {
+            return;
+        }
+
+        $absorbed = $messageIds !== []
+            && max($messageIds) <= (int) $summary->up_to_message_id;
+
+        if (!$absorbed) {
+            $keywords = TextTools::keywords($forgottenText);
+            $haystack = TextTools::normalize($summary->summary);
+
+            if ($keywords !== []) {
+                $found = count(array_filter(
+                    $keywords,
+                    fn($word) => str_contains($haystack, $word)
+                ));
+
+                $absorbed = ($found / count($keywords)) >= 0.5;
+            }
+        }
+
+        if ($absorbed) {
+            $summary->update(['summary' => '']);
+        }
     }
 
     // ------------------------------------------------------------
