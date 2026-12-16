@@ -248,7 +248,7 @@ class DriveLocalCommand extends Command
         }
 
         return match ($kind) {
-            'expense' => DriveDestination::expense($slug, now(), 'Viaje de prueba'),
+            'expense' => DriveDestination::expense($slug, now($user->timezone ?: config('app.timezone')), 'Viaje de prueba'),
             'service' => DriveDestination::service($slug, 'Cliente de prueba', 'Visita de prueba'),
             'general' => DriveDestination::general($slug),
             default => throw new \InvalidArgumentException('--kind debe ser test, expense, service o general.'),

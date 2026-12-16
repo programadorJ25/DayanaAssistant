@@ -41,6 +41,11 @@ final class DriveDestination
         public readonly ?CarbonImmutable $date = null
     ) {}
 
+    /**
+     * $date: la fecha del gasto TAL COMO es para el usuario (una cadena
+     * "2026-03-14" no se desplaza por zona horaria; si pasas un objeto de
+     * fecha, que ya venga en la zona del usuario).
+     */
     public static function expense(
         string $workspace,
         DateTimeInterface|string $date,

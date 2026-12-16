@@ -275,12 +275,20 @@ class DriveStorageService
 
             return $confirmed->fresh();
         } catch (\Throwable $e) {
-            $record->update([
-                'status' => DriveFile::FAILED,
-                'last_error' => mb_substr(
-                    class_basename($e) . ': ' . $e->getMessage(), 0, 250
-                ),
-            ]);
+            try {
+                // Descarta cambios a medio guardar (ids, uploaded_at): si la
+                // confirmación falló, el registro queda "failed" y limpio; el
+                // reintento encuentra el archivo en Drive por su marca.
+                $record->refresh();
+                $record->update([
+                    'status' => DriveFile::FAILED,
+                    'last_error' => mb_substr(
+                        class_basename($e) . ': ' . $e->getMessage(), 0, 250
+                    ),
+                ]);
+            } catch (\Throwable $inner) {
+                // Base de datos caída: no se oculta el error original.
+            }
 
             Log::warning('Dayana Drive upload failed', [
                 'drive_file_id' => $record->id,
@@ -484,15 +492,25 @@ class DriveStorageService
         ];
     }
 
+    /**
+     * Fecha para el nombre del archivo. Una fecha de gasto se usa tal cual
+     * (la misma que decide Año/Mes de las carpetas); no se desplaza por zona
+     * horaria. Sin fecha, se usa "ahora" en la zona del usuario.
+     */
     protected function resolveDate(User $user, array $input, ?DriveDestination $destination): CarbonImmutable
     {
-        $given = $input['occurred_at'] ?? $destination?->date;
+        $tz = $user->timezone ?: config('app.timezone');
+        $given = $input['occurred_at'] ?? null;
 
-        $date = $given
-            ? CarbonImmutable::parse($given)
-            : CarbonImmutable::now();
+        if ($given instanceof \DateTimeInterface) {
+            return CarbonImmutable::instance($given)->setTimezone($tz);
+        }
 
-        return $date->setTimezone($user->timezone ?: config('app.timezone'));
+        if (is_string($given) && trim($given) !== '') {
+            return CarbonImmutable::parse($given, $tz);
+        }
+
+        return $destination?->date ?? CarbonImmutable::now($tz);
     }
 
     /**

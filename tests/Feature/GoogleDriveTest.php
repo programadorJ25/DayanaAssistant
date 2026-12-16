@@ -1132,4 +1132,32 @@ class GoogleDriveTest extends TestCase
         $this->assertSame($remoteId, $again->drive_file_id);
         $this->assertSame(1, $this->uploads());
     }
+
+    public function test_an_expense_date_is_never_shifted_by_the_time_zone(): void
+    {
+        $this->fakeGoogle();
+        $this->connect();
+
+        // Último día del mes: el usuario está en America/Mexico_City (UTC-6).
+        $record = $this->store([
+            'destination' => DriveDestination::expense('termsa', '2026-03-31', 'Viaje fin de mes'),
+        ]);
+
+        $this->assertContains('03 - Marzo', $this->folderNames());
+        $this->assertStringStartsWith('2026-03-31_', $record->drive_name);
+    }
+
+    public function test_occurred_at_is_expressed_in_the_users_time_zone(): void
+    {
+        $this->fakeGoogle();
+        $this->connect();
+
+        // 02:00 UTC del 1 de abril = 20:00 del 31 de marzo en Ciudad de México.
+        $record = $this->store([
+            'destination' => DriveDestination::general('termsa'),
+            'occurred_at' => new \DateTimeImmutable('2026-04-01 02:00:00', new \DateTimeZone('UTC')),
+        ]);
+
+        $this->assertStringStartsWith('2026-03-31_', $record->drive_name);
+    }
 }
