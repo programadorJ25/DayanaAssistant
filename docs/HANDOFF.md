@@ -11,6 +11,10 @@ autorización de Juan).
 | 2 | Memoria persistente | no iniciada |
 | 3 | Lenguaje natural | no iniciada |
 
+## Etapa 2: memoria persistente
+
+Implementada en la rama `feature/dayana-v0.2.0` (commits independientes). Ver [`docs/MEMORY.md`](MEMORY.md). Pendiente de revisión; sin desplegar ni mergear.
+
 ## Decisiones vigentes
 
 - Laravel 12, MySQL, Telegram, OpenAI y la arquitectura existente se conservan.

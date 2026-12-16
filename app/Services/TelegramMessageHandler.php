@@ -16,7 +16,8 @@ class TelegramMessageHandler
         protected TaskService $tasks,
         protected AssistantService $assistant,
         protected AiUsageService $usage,
-        protected FieldService $field
+        protected FieldService $field,
+        protected MemoryService $memory
     ) {}
 
     public function handle(array $update): void
@@ -130,6 +131,17 @@ class TelegramMessageHandler
                 '/cerrarvisita' => $this->closeFieldVisit(
                     $user,
                     $arguments
+                ),
+
+                '/memoria' => $this->listMemories(
+                    $user,
+                    $arguments
+                ),
+
+                '/olvidar' => $this->forgetMemory(
+                    $user,
+                    $arguments,
+                    (int) $update['update_id']
                 ),
 
                 default => $this->handleNaturalLanguage(
@@ -264,6 +276,74 @@ class TelegramMessageHandler
             . "cuando la necesites.";
     }
 
+
+    /**
+     * /memoria [área] [texto]: consulta la memoria sin usar IA.
+     */
+    protected function listMemories(
+        User $user,
+        string $arguments
+    ): string {
+        $filters = ['limit' => 10];
+
+        $parts = preg_split('/\s+/', $arguments, 2) ?: [''];
+        $first = strtolower($parts[0] ?? '');
+
+        if (in_array($first, ['jh', 'termsa', 'personal'], true)) {
+            $filters['workspace'] = $first;
+            $arguments = trim($parts[1] ?? '');
+        }
+
+        if ($arguments !== '') {
+            $filters['query'] = $arguments;
+        }
+
+        $result = $this->memory->recall($user, $filters);
+
+        if ($result['count'] === 0) {
+            return '🧠 No tengo recuerdos que coincidan.';
+        }
+
+        $message = "🧠 MEMORIA\n";
+
+        foreach ($result['memories'] as $item) {
+            $label = MemoryService::CATEGORY_LABELS[$item['category']]
+                ?? $item['category'];
+
+            $tags = [$item['workspace'] ?? 'general', $label];
+
+            if ($item['subject']) {
+                $tags[] = $item['subject'];
+            }
+
+            $message .= "\n#{$item['id']} [" . implode(' · ', $tags)
+                . "]\n{$item['content']}\n";
+        }
+
+        return trim($message
+            . "\nPara olvidar uno: /olvidar ID");
+    }
+
+    /**
+     * /olvidar ID: elimina un recuerdo (sin usar IA).
+     */
+    protected function forgetMemory(
+        User $user,
+        string $arguments,
+        int $updateId
+    ): string {
+        $id = ctype_digit(trim($arguments)) && (int) trim($arguments) > 0
+            ? (int) trim($arguments)
+            : throw new InvalidArgumentException(
+                'Indica el ID del recuerdo: /olvidar 12'
+            );
+
+        $result = $this->memory->forget($user, $id, $updateId);
+
+        return !empty($result['already_forgotten'])
+            ? "🗑 La memoria #{$id} ya estaba olvidada."
+            : "🗑 Memoria #{$id} olvidada.";
+    }
 
     protected function handleNaturalLanguage(
         User $user,
@@ -732,6 +812,10 @@ class TelegramMessageHandler
             . "/visitas - Historial de visitas\n"
             . "/bitacora 1 - Consultar bitácora\n"
             . "/cerrarvisita 1 - Finalizar visita\n"
+            . "\n🧠 MEMORIA\n\n"
+            . "/memoria - Ver lo que recuerdo\n"
+            . "/memoria termsa texto - Buscar por área y texto\n"
+            . "/olvidar 12 - Olvidar un recuerdo\n"
             . "Versión 0.1.0";
     }
 
