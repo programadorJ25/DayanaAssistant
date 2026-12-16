@@ -15,6 +15,10 @@ autorización de Juan).
 
 Implementada en la rama `feature/dayana-v0.2.0` (commits independientes). Ver [`docs/MEMORY.md`](MEMORY.md). Pendiente de revisión; sin desplegar ni mergear.
 
+## Etapa 3A: Google Drive
+
+Capa de almacenamiento implementada (ver [`docs/GOOGLE_DRIVE.md`](GOOGLE_DRIVE.md)). Pendiente: redirect HTTPS en el VPS, migrar, y las verificaciones de despliegue de las etapas 1 y 2 (MySQL real, monitor externo, respaldos).
+
 ## Decisiones vigentes
 
 - Laravel 12, MySQL, Telegram, OpenAI y la arquitectura existente se conservan.

@@ -57,5 +57,6 @@ Las pruebas no llaman a Telegram ni a OpenAI: usan `Http::fake`.
 
 Despliegue, Supervisor, arranque ordenado con MySQL, vigilante, salud,
 mantenimiento y recuperación: ver [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
+Google Drive: [`docs/GOOGLE_DRIVE.md`](docs/GOOGLE_DRIVE.md).
 Memoria persistente: [`docs/MEMORY.md`](docs/MEMORY.md).
 Estado y decisiones del proyecto: [`docs/HANDOFF.md`](docs/HANDOFF.md).
