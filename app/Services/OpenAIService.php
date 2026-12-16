@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Exceptions\OpenAIUnavailableException;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Arr;
@@ -140,7 +141,7 @@ class OpenAIService
                 'type' => get_class($e),
             ]);
 
-            throw new RuntimeException(
+            throw new OpenAIUnavailableException(
                 'No fue posible completar la petición a OpenAI.'
             );
         }

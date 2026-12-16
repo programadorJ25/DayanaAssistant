@@ -3,7 +3,9 @@
 namespace App\Jobs;
 
 use App\Models\TelegramUpdate;
+use App\Services\ErrorReporter;
 use App\Services\TelegramMessageHandler;
+use App\Services\TelegramService;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\Cache;
@@ -104,7 +106,7 @@ class ProcessTelegramUpdate implements ShouldQueue
      */
     public function failed(?Throwable $exception): void
     {
-        TelegramUpdate::whereKey(
+        $changed = TelegramUpdate::whereKey(
             $this->telegramUpdateId
         )
             ->where(
@@ -119,5 +121,53 @@ class ProcessTelegramUpdate implements ShouldQueue
                     ? get_class($exception)
                     : 'Unknown error',
             ]);
+
+        if ($changed > 0) {
+            $this->notifyUser($exception);
+        }
+    }
+
+    /**
+     * Una solicitud que se agotó no debe dejar al usuario sin respuesta.
+     * Mejor esfuerzo: si Telegram tampoco responde, solo queda en el log.
+     */
+    protected function notifyUser(?Throwable $exception): void
+    {
+        try {
+            $update = TelegramUpdate::find($this->telegramUpdateId);
+            $payload = $update?->payload ?? [];
+
+            $chatId = $payload['message']['chat']['id']
+                ?? $payload['callback_query']['message']['chat']['id']
+                ?? null;
+
+            if ($chatId === null) {
+                return;
+            }
+
+            $errors = app(ErrorReporter::class);
+
+            $report = $errors->report(
+                $exception ?? new \RuntimeException('Unknown error'),
+                [
+                    'update_id' => $update->update_id,
+                    'operation' => 'job_failed',
+                ]
+            );
+
+            app(TelegramService::class)->sendMessage(
+                $chatId,
+                $errors->format($report['code'], $report['ref'], [
+                    'state' => 'Tu mensaje quedó registrado, pero no pude terminar '
+                        . 'de procesarlo. No te confirmo ninguna acción porque no '
+                        . 'pude verificarla.',
+                ])
+            );
+        } catch (Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning(
+                'Dayana failure notice not delivered',
+                ['type' => get_class($e)]
+            );
+        }
     }
 }

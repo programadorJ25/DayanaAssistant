@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use Illuminate\Support\Facades\Http;
+use App\Exceptions\TelegramApiException;
 use RuntimeException;
 
 class TelegramService
@@ -14,7 +15,7 @@ class TelegramService
         $this->token = (string) config('services.telegram.bot_token');
 
         if (empty($this->token)) {
-            throw new RuntimeException(
+            throw new TelegramApiException(
                 'El token de Telegram no está configurado.'
             );
         }
@@ -37,7 +38,7 @@ class TelegramService
                     $data
                 );
         } catch (\Illuminate\Http\Client\ConnectionException $e) {
-            throw new RuntimeException(
+            throw new TelegramApiException(
                 'No fue posible establecer comunicación con Telegram.'
             );
         }
@@ -49,7 +50,7 @@ class TelegramService
             !is_array($result) ||
             !($result['ok'] ?? false)
         ) {
-            throw new RuntimeException(
+            throw new TelegramApiException(
                 "Error de Telegram en {$method}. Código HTTP: "
                     . $response->status()
             );
@@ -123,7 +124,7 @@ class TelegramService
         $path = $result['result']['file_path'] ?? null;
 
         if (!$path || !is_string($path)) {
-            throw new RuntimeException('Telegram no entregó la ruta del archivo.');
+            throw new TelegramApiException('Telegram no entregó la ruta del archivo.');
         }
 
         return [
@@ -146,13 +147,13 @@ class TelegramService
                 ->timeout(60)
                 ->get("https://api.telegram.org/file/bot{$this->token}/{$filePath}");
         } catch (\Illuminate\Http\Client\ConnectionException $e) {
-            throw new RuntimeException(
+            throw new TelegramApiException(
                 'No fue posible descargar el archivo de Telegram.'
             );
         }
 
         if (!$response->successful()) {
-            throw new RuntimeException(
+            throw new TelegramApiException(
                 'Telegram rechazó la descarga. Código HTTP: '
                     . $response->status()
             );
@@ -219,7 +220,7 @@ class TelegramService
             '/\A[A-Za-z0-9_-]{1,256}\z/',
             $secret
         )) {
-            throw new RuntimeException(
+            throw new TelegramApiException(
                 'El secreto del webhook no es válido.'
             );
         }
@@ -228,7 +229,7 @@ class TelegramService
             !filter_var($url, FILTER_VALIDATE_URL) ||
             parse_url($url, PHP_URL_SCHEME) !== 'https'
         ) {
-            throw new RuntimeException(
+            throw new TelegramApiException(
                 'El webhook requiere una URL HTTPS válida.'
             );
         }

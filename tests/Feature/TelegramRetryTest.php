@@ -110,6 +110,8 @@ class TelegramRetryTest extends TestCase
 
     public function test_exhausted_attempts_mark_the_update_as_failed(): void
     {
+        Http::fake(['api.telegram.org/*' => Http::response($this->telegramOk(), 200)]);
+
         $update = $this->storedUpdate(3004);
 
         (new ProcessTelegramUpdate($update->id))

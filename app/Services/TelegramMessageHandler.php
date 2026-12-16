@@ -21,7 +21,8 @@ class TelegramMessageHandler
         protected MemoryService $memory,
         protected GoogleOAuthService $google,
         protected DriveStorageService $driveStorage,
-        protected ExpenseService $expenses
+        protected ExpenseService $expenses,
+        protected ErrorReporter $errors
     ) {}
 
     public function handle(array $update): void
@@ -472,24 +473,24 @@ class TelegramMessageHandler
             return "💰 PROTECCIÓN DE PRESUPUESTO\n\n"
                 . $e->getMessage() . "\n\n"
                 . "Mis funciones básicas siguen disponibles.\n\n"
-                . "Si tu solicitud incluía cambios en pendientes, "
-                . "consulta /pendientes antes de repetirla.\n\n"
+                . "No se realizó ninguna acción nueva con tu mensaje.\n"
                 . "Utiliza /consumo para revisar el presupuesto "
-                . "o /help para consultar mis comandos.";
+                . "o /help para consultar mis comandos.\n\n"
+                . "Código: " . \App\Support\ErrorCatalog::AI_BUDGET;
         } catch (\Throwable $e) {
-            \Illuminate\Support\Facades\Log::warning(
-                'Dayana assistant error',
-                [
-                    'type' => get_class($e),
-                    'update_id' => $updateId,
-                ]
-            );
+            $report = $this->errors->report($e, [
+                'update_id' => $updateId,
+                'user_id' => $user->id,
+                'operation' => 'natural_language',
+            ]);
 
-            return "⚠️ No pude terminar de procesar tu mensaje.\n\n"
-                . "Es posible que alguna operación se haya guardado.\n"
-                . "Consulta /pendientes antes de volver a intentarlo.\n\n"
-                . "Mis comandos básicos siguen disponibles.\n"
-                . "Escribe /help.";
+            // Fallas de base de datos: se reintenta el job (no hay dónde
+            // guardar el resultado) y, si se agotan, se avisa al usuario.
+            if ($report['category'] === 'database') {
+                throw $e;
+            }
+
+            return $report['message'];
         }
     }
 
